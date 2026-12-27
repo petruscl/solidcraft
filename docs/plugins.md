@@ -583,7 +583,7 @@ A command entry whose root `input_schema` says `"x-solidcraft-cloud-area": "rect
 {"area": {"clouds": [2], "view": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "polygon": [[0, 0], [0.5, 0], [0.5, 0.5]], "op": "replace"}}
 ```
 
-`op` is `add` with Shift held and `subtract` with Ctrl. The entry usually hands these to `pointcloud.select`, which keeps the selection the view highlights until the points change; `pointcloud.apply_selection` then erases, keeps or splits it in one undo step.
+`op` is `add` with Shift held and `subtract` with Ctrl. The entry usually hands these to `pointcloud.select`, which keeps the selection the view highlights until the points change; `pointcloud.apply_selection` then erases, keeps or splits it in one undo step; points a filter hides are never erased, and `hidden_kept` counts those that stayed.
 
 ### Moving point clouds in the viewport
 

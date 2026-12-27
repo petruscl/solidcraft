@@ -59,20 +59,31 @@ impl CloudFormat {
 /// PCD expect: past it a 4-byte float is coarser than a thousandth of the unit.
 const PCD_SINGLE_LIMIT: f64 = 8192.0;
 
+/// Points between two calls of a [`Step`].
+pub const STEP_POINTS: usize = 16_384;
+
+/// Called while a file is built, with the points written so far: an error stops the writing.
+pub type Step<'a> = &'a mut dyn FnMut(usize) -> Result<()>;
+
 /// The file of `clouds`, and what of them the format does not hold. E57 keeps each cloud as a
 /// scan; the other formats take one cloud.
 pub fn write_point_cloud(clouds: &[CloudData], format: CloudFormat) -> Result<(Vec<u8>, Vec<String>)> {
+    write_point_cloud_in_steps(clouds, format, &mut |_| Ok(()))
+}
+
+/// [`write_point_cloud`], calling `step` as it goes.
+pub fn write_point_cloud_in_steps(clouds: &[CloudData], format: CloudFormat, step: Step) -> Result<(Vec<u8>, Vec<String>)> {
     let mut lost = Vec::new();
     for cloud in clouds {
         check(cloud)?;
         not_stored(cloud, format, &mut lost);
     }
     let bytes = match (format, clouds) {
-        (CloudFormat::E57, _) => crate::e57::write_e57(clouds)?,
-        (CloudFormat::Ply, [cloud]) => ply(cloud, false)?,
-        (CloudFormat::Pcd, [cloud]) => write_pcd(cloud)?,
-        (CloudFormat::Xyz | CloudFormat::Asc, [cloud]) => write_text(cloud)?,
-        (CloudFormat::Pts, [cloud]) => write_pts(cloud)?,
+        (CloudFormat::E57, _) => crate::e57::write_e57(clouds, step)?,
+        (CloudFormat::Ply, [cloud]) => ply(cloud, false, step)?,
+        (CloudFormat::Pcd, [cloud]) => write_pcd(cloud, step)?,
+        (CloudFormat::Xyz | CloudFormat::Asc, [cloud]) => write_text(cloud, step)?,
+        (CloudFormat::Pts, [cloud]) => write_pts(cloud, step)?,
         _ => return Err(IoError::Invalid(format!("a .{} file holds one cloud", format.extension()))),
     };
     Ok((bytes, lost))
@@ -81,8 +92,21 @@ pub fn write_point_cloud(clouds: &[CloudData], format: CloudFormat) -> Result<(V
 /// A PLY file of `cloud` in text (`format ascii`), for programs and people that read no binary
 /// one. It holds what the binary PLY holds.
 pub fn write_ply_text(cloud: &CloudData) -> Result<Vec<u8>> {
+    write_ply_text_in_steps(cloud, &mut |_| Ok(()))
+}
+
+/// [`write_ply_text`], calling `step` as it goes.
+pub fn write_ply_text_in_steps(cloud: &CloudData, step: Step) -> Result<Vec<u8>> {
     check(cloud)?;
-    ply(cloud, true)
+    ply(cloud, true, step)
+}
+
+/// Calls `step` before the element `i` of a list, every [`STEP_POINTS`], with `points` written.
+fn stepped(step: &mut Step, i: usize, points: usize) -> Result<()> {
+    if i.is_multiple_of(STEP_POINTS) {
+        step(points)?;
+    }
+    Ok(())
 }
 
 fn check(c: &CloudData) -> Result<()> {
@@ -164,7 +188,7 @@ fn put_number(out: &mut Vec<u8>, integer: bool, v: f32) {
     }
 }
 
-fn ply(c: &CloudData, text: bool) -> Result<Vec<u8>> {
+fn ply(c: &CloudData, text: bool, mut step: Step) -> Result<Vec<u8>> {
     let of = |on: On| c.columns.iter().filter(move |k| k.on == on).map(|k| (k, whole(k)));
     let mut head = format!("ply\nformat {} 1.0\ncomment exported by SolidCraft\n", if text { "ascii" } else { "binary_little_endian" });
     for n in &c.names {
@@ -196,12 +220,13 @@ fn ply(c: &CloudData, text: bool) -> Result<Vec<u8>> {
     }
     head.push_str("end_header\n");
     if text {
-        return ply_text(c, head);
+        return ply_text(c, head, step);
     }
     let mut out = reserve(head.len() + c.positions.len() * (24 + 12 + 3 + 4 * c.columns.len()) + c.segments.len() * 4 + c.triangles.len() * 5)?;
     out.extend(head.as_bytes());
     let columns: Vec<_> = of(On::Point).collect();
     for (i, p) in c.positions.iter().enumerate() {
+        stepped(&mut step, i, i)?;
         p.iter().for_each(|v| out.extend(v.to_le_bytes()));
         if let Some(n) = c.normals.as_ref().and_then(|n| n.get(i)) {
             n.iter().for_each(|v| out.extend(v.to_le_bytes()));
@@ -215,6 +240,7 @@ fn ply(c: &CloudData, text: bool) -> Result<Vec<u8>> {
     }
     let columns: Vec<_> = of(On::Segment).collect();
     for (i, corners) in c.segments.chunks_exact(2).enumerate() {
+        stepped(&mut step, i, c.positions.len())?;
         corners.iter().for_each(|v| out.extend(v.to_le_bytes()));
         for (k, integer) in &columns {
             put_number(&mut out, *integer, k.values.0.get(i).copied().unwrap_or(0.0));
@@ -222,6 +248,7 @@ fn ply(c: &CloudData, text: bool) -> Result<Vec<u8>> {
     }
     let columns: Vec<_> = of(On::Triangle).collect();
     for (i, corners) in c.triangles.chunks_exact(3).enumerate() {
+        stepped(&mut step, i, c.positions.len())?;
         out.push(3);
         corners.iter().for_each(|v| out.extend(v.to_le_bytes()));
         for (k, integer) in &columns {
@@ -232,7 +259,7 @@ fn ply(c: &CloudData, text: bool) -> Result<Vec<u8>> {
 }
 
 /// The elements of a PLY file after its header `head`, a line each.
-fn ply_text(c: &CloudData, mut head: String) -> Result<Vec<u8>> {
+fn ply_text(c: &CloudData, mut head: String, mut step: Step) -> Result<Vec<u8>> {
     let of = |on: On| c.columns.iter().filter(move |k| k.on == on).map(|k| (k, whole(k))).collect::<Vec<_>>();
     let numbers = |line: &mut String, columns: &[(&Column, bool)], i: usize| {
         for (k, integer) in columns {
@@ -246,6 +273,7 @@ fn ply_text(c: &CloudData, mut head: String) -> Result<Vec<u8>> {
     head.try_reserve(lines.saturating_mul(64)).map_err(|_| IoError::Invalid("the file is too large to hold in memory".into()))?;
     let columns = of(On::Point);
     for (i, [x, y, z]) in c.positions.iter().enumerate() {
+        stepped(&mut step, i, i)?;
         let _ = write!(head, "{x} {y} {z}");
         if let Some([x, y, z]) = c.normals.as_ref().and_then(|n| n.get(i)) {
             let _ = write!(head, " {x} {y} {z}");
@@ -257,6 +285,7 @@ fn ply_text(c: &CloudData, mut head: String) -> Result<Vec<u8>> {
     }
     let columns = of(On::Segment);
     for (i, corners) in c.segments.chunks_exact(2).enumerate() {
+        stepped(&mut step, i, c.positions.len())?;
         if let [a, b] = corners {
             let _ = write!(head, "{a} {b}");
         }
@@ -264,6 +293,7 @@ fn ply_text(c: &CloudData, mut head: String) -> Result<Vec<u8>> {
     }
     let columns = of(On::Triangle);
     for (i, corners) in c.triangles.chunks_exact(3).enumerate() {
+        stepped(&mut step, i, c.positions.len())?;
         if let [a, b, d] = corners {
             let _ = write!(head, "3 {a} {b} {d}");
         }
@@ -272,7 +302,7 @@ fn ply_text(c: &CloudData, mut head: String) -> Result<Vec<u8>> {
     Ok(head.into_bytes())
 }
 
-fn write_pcd(c: &CloudData) -> Result<Vec<u8>> {
+fn write_pcd(c: &CloudData, mut step: Step) -> Result<Vec<u8>> {
     let single = c.positions.iter().flatten().all(|v| v.abs() <= PCD_SINGLE_LIMIT);
     let columns: Vec<_> = c.columns.iter().filter(|k| k.on == On::Point).map(|k| (k, whole(k))).collect();
     let mut fields: Vec<(String, usize, char)> = ["x", "y", "z"].iter().map(|n| (n.to_string(), if single { 4 } else { 8 }, 'F')).collect();
@@ -296,6 +326,7 @@ fn write_pcd(c: &CloudData) -> Result<Vec<u8>> {
     let mut out = reserve(head.len() + n * fields.iter().map(|f| f.1).sum::<usize>())?;
     out.extend(head.as_bytes());
     for (i, p) in c.positions.iter().enumerate() {
+        stepped(&mut step, i, i)?;
         for v in p {
             if single {
                 out.extend((*v as f32).to_le_bytes());
@@ -325,7 +356,7 @@ const LINE: usize = 96;
 
 /// XYZ and ASC: a first line `//X Y Z …` naming what each number is, which this library and
 /// CloudCompare both read, then a point per line.
-fn write_text(c: &CloudData) -> Result<Vec<u8>> {
+fn write_text(c: &CloudData, mut step: Step) -> Result<Vec<u8>> {
     let level = intensity(c);
     let mut head = String::from("//X Y Z");
     if c.colors.is_some() {
@@ -342,6 +373,7 @@ fn write_text(c: &CloudData) -> Result<Vec<u8>> {
     out.extend(head.as_bytes());
     let mut line = String::new();
     for (i, [x, y, z]) in c.positions.iter().enumerate() {
+        stepped(&mut step, i, i)?;
         line.clear();
         let _ = write!(line, "{x:.9} {y:.9} {z:.9}");
         if let Some([r, g, b]) = c.colors.as_ref().and_then(|v| v.get(i)) {
@@ -360,12 +392,13 @@ fn write_text(c: &CloudData) -> Result<Vec<u8>> {
 }
 
 /// PTS: the number of points, then `x y z [intensity] [r g b]` per point.
-fn write_pts(c: &CloudData) -> Result<Vec<u8>> {
+fn write_pts(c: &CloudData, mut step: Step) -> Result<Vec<u8>> {
     let level = intensity(c);
     let mut out = reserve(c.positions.len().saturating_mul(LINE))?;
     out.extend(format!("{}\n", c.positions.len()).as_bytes());
     let mut line = String::new();
     for (i, [x, y, z]) in c.positions.iter().enumerate() {
+        stepped(&mut step, i, i)?;
         line.clear();
         let _ = write!(line, "{x:.9} {y:.9} {z:.9}");
         if let Some(v) = level.and_then(|k| k.values.0.get(i)) {

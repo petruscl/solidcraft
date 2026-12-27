@@ -380,6 +380,9 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::dialogs::start_from_sketch(app, command, id);
             }
         }
+        "ui.mergePointClouds" => {
+            crate::point_cloud_merge_ui::open(app);
+        }
         "ui.exportPointClouds" => {
             crate::point_cloud_export_ui::open(app, p.get("cloud").and_then(ObjectId::from_json));
         }

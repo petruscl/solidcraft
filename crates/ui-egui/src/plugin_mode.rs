@@ -23,6 +23,12 @@ pub(crate) struct Mode {
     checkpoint: u64,
     pub hide_browser: bool,
     pub hide_gizmo: bool,
+    /// The entry that takes the last pick back, as the mode's picking entry named it, the picks
+    /// last shown and the runs still to answer. They outlive Pick Points, so that Esc still takes
+    /// a point back with it off.
+    escape: Option<String>,
+    picks: usize,
+    waiting: Vec<u64>,
 }
 
 /// How a mode ends.
@@ -68,10 +74,76 @@ pub(crate) fn toggle(app: &mut SolveApp, plugin: &Listed, entry: &Entry) {
         checkpoint,
         hide_browser: true,
         hide_gizmo: true,
+        escape: None,
+        picks: 0,
+        waiting: Vec::new(),
     });
     if let Some(start) = declared.start {
         crate::plugin_menu::choose_ribbon(app, &format!("{}{}:{start}", crate::plugin_menu::RIBBON_PREFIX, plugin.id));
     }
+}
+
+/// Keeps what Esc needs of a picking of the mode's plugin that is ending.
+pub(crate) fn keep_picks(app: &mut SolveApp, plugin: &str, escape: Option<String>, picks: usize, waiting: &[u64]) {
+    let Some(mode) = app.plugin_menu.mode.as_mut().filter(|m| m.session == app.session.uid && m.plugin == plugin) else { return };
+    if escape.is_some() {
+        mode.escape = escape;
+        mode.picks = picks;
+        mode.waiting.extend_from_slice(waiting);
+    }
+}
+
+/// A reply listed `picks` markers: that many picks are left, shown or not.
+pub(crate) fn note_picks(app: &mut SolveApp, picks: usize) {
+    if let Some(mode) = app.plugin_menu.mode.as_mut().filter(|m| m.session == app.session.uid) {
+        mode.picks = picks;
+    }
+}
+
+/// With Pick Points off, takes the last pick back by running the entry that does. Returns whether
+/// there was one to take, or a run still under way.
+pub(crate) fn take_back(app: &mut SolveApp) -> bool {
+    let Some(mode) = current(app) else { return false };
+    let Some(entry) = &mode.escape else { return false };
+    if !mode.waiting.is_empty() {
+        return true;
+    }
+    if mode.picks == 0 {
+        return false;
+    }
+    let (command, approval) = (format!("{}.{entry}", mode.plugin), mode.approval.clone());
+    if let Err(reason) = crate::plugin_menu::run_panel(app, command, json!({"approval": approval, "params": {}})) {
+        app.set_status(reason, true);
+    } else if let Some(serial) = crate::plugin_menu::last_panel_run(app)
+        && let Some(mode) = &mut app.plugin_menu.mode
+    {
+        mode.waiting.push(serial);
+    }
+    true
+}
+
+/// The reply to a run the mode awaits, with Pick Points off.
+pub(crate) fn finished(app: &mut SolveApp, serial: u64, reply: &serde_json::Value) {
+    let Some(mode) = &mut app.plugin_menu.mode else { return };
+    let Some(at) = mode.waiting.iter().position(|s| *s == serial) else { return };
+    mode.waiting.remove(at);
+    if reply["ok"] != json!(true) {
+        // Nothing can be taken back this way: the next Esc leaves the mode.
+        mode.picks = 0;
+        return;
+    }
+    if let Some(markers) = reply["result"]["result"]["markers"].as_array() {
+        mode.picks = markers.len();
+    }
+    if let Some(status) = crate::plugin_cloud_pick::entry_status(reply) {
+        app.set_localized_status(status, false);
+    }
+}
+
+/// The picks the mode remembers and the runs it awaits.
+#[cfg(test)]
+pub(crate) fn picks(app: &SolveApp) -> (usize, Vec<u64>) {
+    app.plugin_menu.mode.as_ref().map_or((0, Vec::new()), |m| (m.picks, m.waiting.clone()))
 }
 
 /// Leave the mode, and the picking inside it.

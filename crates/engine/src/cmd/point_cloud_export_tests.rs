@@ -3,6 +3,21 @@ use solidcraft_doc::point_cloud::PointCloud;
 
 use crate::Session;
 
+std::thread_local! {
+    /// Cancels the watched export once it has gone this far, and what it reported.
+    static CANCEL_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static REPORTED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) fn reached(done: usize, total: usize) {
+    REPORTED.with(|r| r.borrow_mut().push((done, total)));
+    if CANCEL_AT.with(|at| at.get()).is_some_and(|at| done >= at)
+        && let Some(progress) = solidcraft_doc::progress::current()
+    {
+        progress.cancel();
+    }
+}
+
 fn dir(test: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("solidcraft-pointcloud-export-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -114,4 +129,71 @@ fn a_ply_can_be_text_and_no_other_format_can() {
     assert_eq!(read_back(&path, "mm").len(), 3 * s.doc.point_clouds.len());
     assert!(s.execute("pointcloud.export", &json!({"path": file(&d, "text.xyz"), "text": true})).is_err());
     std::fs::remove_dir_all(&d).ok();
+}
+
+/// Two clouds of 50 000 points each, several steps long.
+fn large(d: &std::path::Path) -> Session {
+    let mut s = Session::default();
+    for name in ["a", "b"] {
+        let path = file(d, &format!("{name}.xyz"));
+        let text: String = (0..50_000).map(|i| format!("{} {} 0\n", i % 250, i / 250)).collect();
+        std::fs::write(&path, text).unwrap();
+        s.execute("pointcloud.insert", &json!({"path": path, "units": "mm", "name": name})).unwrap();
+    }
+    s
+}
+
+fn listed(d: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn one_file_reports_the_points_gone_through_and_a_cancel_part_way_leaves_nothing() {
+    use solidcraft_doc::progress::{Progress, watch};
+    let d = dir("steps");
+    let mut s = large(&d);
+    let before = listed(&d);
+    for (ext, text) in [("ply", false), ("ply", true), ("e57", false), ("pcd", false), ("xyz", false), ("pts", false)] {
+        // While the points are gathered, then while the file is written.
+        for at in [60_000, 150_000] {
+            REPORTED.with(|r| r.borrow_mut().clear());
+            CANCEL_AT.with(|c| c.set(Some(at)));
+            let path = file(&d, &format!("out.{ext}"));
+            let progress = std::sync::Arc::new(Progress::default());
+            let error = watch(progress, || s.execute("pointcloud.export", &json!({"path": path, "text": text}))).unwrap_err().to_string();
+            assert!(error.contains("export canceled") && error.contains("no file was written"), "{ext} {at}: {error}");
+            assert_eq!(listed(&d), before, "{ext} {at}");
+            let reported = REPORTED.with(|r| r.borrow().clone());
+            let last = reported.last().copied().unwrap();
+            assert!(last.0 >= at && last.0 < at + 20_000 && last.1 == 200_000, "{ext} {at}: {last:?}");
+            assert!(reported.windows(2).all(|w| w[0].0 <= w[1].0), "{ext} {at}");
+        }
+    }
+    CANCEL_AT.with(|c| c.set(None));
+    REPORTED.with(|r| r.borrow_mut().clear());
+    let path = file(&d, "out.ply");
+    watch(std::sync::Arc::new(Progress::default()), || s.execute("pointcloud.export", &json!({"path": path}))).unwrap();
+    let reported = REPORTED.with(|r| r.borrow().clone());
+    assert!(reported.iter().any(|(done, total)| *done > 0 && done < total), "{reported:?}");
+    assert_eq!(reported.last(), Some(&(200_000, 200_000)));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A cancel seen only while the temporary file reaches the disk takes that file away.
+#[test]
+fn a_cancel_as_the_file_reaches_the_disk_leaves_no_temporary_file() {
+    use solidcraft_doc::progress::{Progress, watch};
+    let d = dir("disk");
+    let path = d.join("out.bin");
+    std::fs::write(&path, b"old").unwrap();
+    let progress = std::sync::Arc::new(Progress::default());
+    progress.cancel();
+    let replaced = watch(progress.clone(), || solidcraft_io::write_atomic(&path, &[1; 4_000_000], false));
+    let created = watch(progress, || solidcraft_io::safe_write::create_atomic(&d.join("new.bin"), &[1; 4_000_000]));
+    assert!(replaced.is_err() && created.is_err());
+    assert_eq!(listed(&d), ["out.bin"]);
+    assert_eq!(std::fs::read(&path).unwrap(), b"old");
+    std::fs::remove_dir_all(&d).unwrap();
 }

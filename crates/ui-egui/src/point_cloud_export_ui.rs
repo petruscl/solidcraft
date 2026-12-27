@@ -74,8 +74,13 @@ fn params(state: &Dialog) -> Value {
 }
 
 fn run(app: &mut SolveApp, p: Value) {
-    let Some(mut state) = app.tree.cloud_export.take() else { return };
-    match app.run("pointcloud.export", p.clone()) {
+    let Some(state) = app.tree.cloud_export.take() else { return };
+    let title = tr!(app, "ui.point_cloud_job.exporting").to_string();
+    crate::point_cloud_job::start(app, "pointcloud.export", p.clone(), title, Box::new(move |app, result| finished(app, state, p, result)));
+}
+
+fn finished(app: &mut SolveApp, mut state: Dialog, p: Value, result: Result<Value, String>) {
+    match result {
         Ok(result) => {
             let files = result["files"].as_array().map_or(0, Vec::len);
             let lost: Vec<&str> = result["not_stored"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -84,9 +89,18 @@ fn run(app: &mut SolveApp, p: Value) {
                 message.push(' ');
                 message.push_str(&tr!(app, "ui.point_cloud_export.not_stored", what = lost.join(", ").as_str()));
             }
+            for warning in result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                message.push(' ');
+                message.push_str(warning);
+            }
             app.set_status(message, false);
         }
         Err(error) => {
+            if state.session != app.session.uid {
+                // Its dialog belongs to a design not shown: the error still says what was written.
+                app.set_status(error, true);
+                return;
+            }
             if error.contains(THERE) {
                 state.replace = Some((p, error));
             } else {

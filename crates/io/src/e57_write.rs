@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use solidcraft_doc::point_cloud::On;
 
 use super::{CHECKSUM, HEADER, SIGNATURE, crc32c};
-use crate::point_cloud_write::CloudData;
+use crate::point_cloud_write::{CloudData, Step};
 use crate::{IoError, Result};
 
 /// The page size every E57 library writes.
@@ -97,7 +97,7 @@ fn too_large() -> IoError {
     IoError::Invalid("the file is too large to hold in memory".into())
 }
 
-pub(crate) fn write_e57(clouds: &[CloudData]) -> Result<Vec<u8>> {
+pub(crate) fn write_e57(clouds: &[CloudData], step: Step) -> Result<Vec<u8>> {
     let seed = clouds.iter().flat_map(|c| c.positions.iter().take(1000).flatten()).fold(clouds.len() as u64, |h, v| {
         h.wrapping_mul(0x100_0000_01B3) ^ v.to_bits()
     });
@@ -110,6 +110,7 @@ pub(crate) fn write_e57(clouds: &[CloudData]) -> Result<Vec<u8>> {
          <coordinateMetadata type=\"String\"/>\n<data3D type=\"Vector\" allowHeterogeneousChildren=\"1\">\n",
         guid(seed, 0)
     );
+    let mut before = 0;
     for (n, c) in clouds.iter().enumerate() {
         let fields = fields(c);
         let record: usize = fields.iter().map(|f| f.size).sum();
@@ -121,6 +122,7 @@ pub(crate) fn write_e57(clouds: &[CloudData]) -> Result<Vec<u8>> {
         l.resize(start + 32, 0);
         let mut first = 0;
         while first < points {
+            step(before + first)?;
             let count = PACKET_POINTS.min(points - first);
             let head = 6 + 2 * fields.len();
             let length = (head + count * record).next_multiple_of(4);
@@ -148,6 +150,7 @@ pub(crate) fn write_e57(clouds: &[CloudData]) -> Result<Vec<u8>> {
         if let Some(slot) = l.get_mut(start..start + 32) {
             slot.copy_from_slice(&header);
         }
+        before += points;
         let _ = write!(
             xml,
             "<vectorChild type=\"Structure\">\n<guid type=\"String\"><![CDATA[{}]]></guid>\n<name type=\"String\">{}</name>\n",
@@ -211,7 +214,10 @@ pub(crate) fn write_e57(clouds: &[CloudData]) -> Result<Vec<u8>> {
     }
     let mut out = Vec::new();
     out.try_reserve_exact(pages * PAGE).map_err(|_| too_large())?;
-    for page in l.chunks(BODY) {
+    for (k, page) in l.chunks(BODY).enumerate() {
+        if k.is_multiple_of(1024) {
+            step(before)?;
+        }
         out.extend_from_slice(page);
         out.extend(crc32c(page).to_be_bytes());
     }

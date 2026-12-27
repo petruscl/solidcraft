@@ -25,6 +25,14 @@
 //! `preview`, `{"cloud", "matrix"}` or null: that cloud is drawn in another color at that placement
 //! over the other half, without moving it in the design.
 //!
+//! An entry that declares a `sides` parameter also gets, with its start and each pick, the ids
+//! of the two shown clouds, the one of the left half first.
+//!
+//! In a temporary mode, Esc runs the entry named by `"x-solidcraft-cloud-escape"` while the pick
+//! mode shows markers, and leaves the temporary mode only once there are none. With the pick mode
+//! off, the temporary mode still knows how many markers were last listed and does the same. The
+//! entry must succeed with no pick to remove too, and answer with an empty `markers`.
+//!
 //! Starting a pick entry also runs it once with `{"start": true}`. With exactly two clouds shown in
 //! a single view, the mode splits it into two side by side, one cloud each, with their own cameras;
 //! ending the mode puts the single view back. An entry's result may carry `markers`, a list of
@@ -85,6 +93,11 @@ pub(crate) struct CloudPick {
     split: Option<Split>,
     /// The two clouds a picking mode draws each in its own color, the left half's first.
     tinted: Option<[ObjectId; 2]>,
+    /// Whether the entry declares a `sides` parameter: the two clouds shown, the one left of the
+    /// divider first, sent with its start and its picks.
+    takes_sides: bool,
+    /// The entry Esc runs in a temporary mode while there are markers, taking the last pick back.
+    escape: Option<String>,
     /// How the entry's areas are drawn, for one that takes them, and the outline being drawn.
     areas: Option<&'static str>,
     outline: Option<Outline>,
@@ -182,6 +195,8 @@ pub(crate) fn toggle(app: &mut SolveApp, plugin: &Listed, entry: &Entry) {
         preview: None,
         split: None,
         tinted: None,
+        takes_sides: entry.input_schema["properties"]["sides"].is_object(),
+        escape: entry.input_schema["x-solidcraft-cloud-escape"].as_str().filter(|name| plugin.entries.iter().any(|e| e.name == *name)).map(str::to_owned),
         areas,
         outline: None,
         hide_browser: !drags && areas.is_none(),
@@ -196,7 +211,8 @@ pub(crate) fn toggle(app: &mut SolveApp, plugin: &Listed, entry: &Entry) {
             pick.tinted = <[ObjectId; 2]>::try_from(shown).ok();
             pick.split = split;
         }
-        queue(app, json!({"start": true}));
+        let params = with_sides(app, json!({"start": true}));
+        queue(app, params);
     }
 }
 
@@ -389,6 +405,9 @@ pub(crate) fn absorb(app: &mut SolveApp, reply: &Value) {
         return;
     }
     let result = &reply["result"]["result"];
+    if let Some(markers) = result["markers"].as_array() {
+        crate::plugin_mode::note_picks(app, markers.len());
+    }
     let Some(pick) = &mut app.plugin_menu.cloud_pick else { return };
     if pick.session != app.session.uid {
         return;
@@ -493,6 +512,9 @@ fn marker(value: &Value) -> Option<Marker> {
 
 pub(crate) fn end(app: &mut SolveApp) {
     if let Some(pick) = app.plugin_menu.cloud_pick.take() {
+        if pick.session == app.session.uid {
+            crate::plugin_mode::keep_picks(app, &pick.plugin, pick.escape.clone(), pick.markers.len(), &pick.waiting);
+        }
         // The views of another design are not at hand; it keeps both, each showing every cloud.
         if let Some(split) = pick.split.filter(|_| pick.session == app.session.uid) {
             let [(first, _), (second, _)] = split.panes;
@@ -529,6 +551,63 @@ pub(crate) fn step_back_on_escape(app: &mut SolveApp, ctx: &egui::Context) -> bo
     app.esc_handled = true;
     app.last_escape = None;
     true
+}
+
+/// In a temporary mode, a held Esc acts once: a repeat of the key is swallowed. Returns whether
+/// this frame's Esc was only that.
+pub(crate) fn held_escape(app: &mut SolveApp, ctx: &egui::Context) -> bool {
+    let repeated = |i: &egui::InputState| {
+        let fresh = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, .. }));
+        i.key_pressed(egui::Key::Escape) && !fresh
+    };
+    if crate::plugin_mode::current(app).is_none() || !ctx.input(repeated) {
+        return false;
+    }
+    app.esc_handled = true;
+    app.last_escape = None;
+    true
+}
+
+/// In a temporary mode, Esc takes back the last pick while there is one, as the entry the picking
+/// entry names does. While a run of the mode is still going it does nothing, so that one pick is
+/// never taken back twice and the mode is not left under an unanswered click. Returns whether
+/// Esc was taken.
+pub(crate) fn take_back_on_escape(app: &mut SolveApp, ctx: &egui::Context) -> bool {
+    if app.tool.is_some() || app.dialog.is_some() || app.home.open || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return false;
+    }
+    if crate::plugin_mode::current(app).is_none() {
+        return false;
+    }
+    let pick = app.plugin_menu.cloud_pick.as_ref().filter(|p| p.session == app.session.uid);
+    if let Some((pick, entry)) = pick.and_then(|p| Some((p, p.escape.clone()?))) {
+        if pick.waiting.is_empty() {
+            if pick.markers.is_empty() {
+                return false;
+            }
+            queue_entry(app, &entry, json!({}));
+        }
+    } else if !crate::plugin_mode::take_back(app) {
+        // Pick Points is off, or another tool is on, and no pick is left.
+        return false;
+    }
+    app.esc_handled = true;
+    app.last_escape = None;
+    true
+}
+
+/// How many markers the mode shows and how many runs it awaits.
+#[cfg(test)]
+pub(crate) fn pending(app: &SolveApp) -> (usize, usize) {
+    app.plugin_menu.cloud_pick.as_ref().map_or((0, 0), |p| (p.markers.len(), p.waiting.len()))
+}
+
+/// Makes the mode await a run that never answers.
+#[cfg(test)]
+pub(crate) fn hold(app: &mut SolveApp) {
+    if let Some(pick) = &mut app.plugin_menu.cloud_pick {
+        pick.waiting.push(u64::MAX);
+    }
 }
 
 /// Ends the mode on Esc. Returns whether it did.
@@ -632,6 +711,7 @@ pub(crate) fn click(app: &mut SolveApp, proj: &Proj, pos: egui::Pos2, hits: &[Hi
         "screen": [at.x, at.y],
         "view": [proj.rect.width(), proj.rect.height()],
     }});
+    let params = with_sides(app, params);
     if queue(app, params) {
         // The picked point lights up until the next pick.
         app.session.selection = vec![Sel::PointCloudPoint { cloud, index, point }];
@@ -881,9 +961,23 @@ fn release(app: &mut SolveApp) {
 }
 
 /// Queues the mode's entry. Returns whether it was queued.
+/// `params` with the two clouds of the mode, for an entry that asks which is on which side.
+pub(crate) fn with_sides(app: &SolveApp, mut params: Value) -> Value {
+    if let Some(sides) = app.plugin_menu.cloud_pick.as_ref().filter(|p| p.takes_sides).and_then(|p| p.tinted) {
+        params["sides"] = json!(sides);
+    }
+    params
+}
+
 fn queue(app: &mut SolveApp, params: Value) -> bool {
+    let Some(entry) = app.plugin_menu.cloud_pick.as_ref().map(|p| p.entry.clone()) else { return false };
+    queue_entry(app, &entry, params)
+}
+
+/// Queues a run of the entry `entry` of the mode's plugin, its reply taken as the mode's own.
+fn queue_entry(app: &mut SolveApp, entry: &str, params: Value) -> bool {
     let Some(pick) = &app.plugin_menu.cloud_pick else { return false };
-    let (command, approval) = (format!("{}.{}", pick.plugin, pick.entry), pick.approval.clone());
+    let (command, approval) = (format!("{}.{entry}", pick.plugin), pick.approval.clone());
     if let Err(reason) = crate::plugin_menu::run_panel(app, command, json!({"approval": approval, "params": params})) {
         app.set_status(reason, true);
         return false;
@@ -898,6 +992,7 @@ fn queue(app: &mut SolveApp, params: Value) -> bool {
 
 /// Shows the `status` of a queued run. Failures are reported as any panel action's.
 pub(crate) fn finished(app: &mut SolveApp, serial: u64, reply: &Value) {
+    crate::plugin_mode::finished(app, serial, reply);
     if app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.waiting.contains(&serial)) {
         absorb(app, reply);
     }

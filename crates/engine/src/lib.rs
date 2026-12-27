@@ -6211,7 +6211,10 @@ impl Session {
         // A successful Save As Mesh already published the file. Keep its reply if Cancel came
         // in during that write.
         let mesh_written = spec.id == "file.save_mesh" && params.get("slicer").is_none_or(Value::is_null) && r.is_ok();
-        let r = if solidcraft_doc::progress::cancelled() && self.replacements == replacements && !mesh_written {
+        // A point cloud export says itself what it did: each file is written whole or not at all,
+        // and those finished before the cancel stay, so "nothing was applied" would be untrue.
+        let files_written = spec.id == "pointcloud.export";
+        let r = if solidcraft_doc::progress::cancelled() && self.replacements == replacements && !mesh_written && !files_written {
             Err(EngineError::Cancelled(spec.id.to_string()))
         } else {
             r

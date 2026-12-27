@@ -16,6 +16,7 @@ use crate::SolveApp;
 use crate::context_menu::Target;
 use crate::ui_kit;
 use crate::ui_kit::Item;
+use crate::ui_kit::browser::{Dragged, Payload};
 
 #[path = "point_cloud_tracks.rs"]
 pub(crate) mod point_cloud_tracks;
@@ -231,11 +232,15 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: 
     if !open {
         return;
     }
-    for (id, name, visible) in clouds {
+    // Where each cloud's row was drawn, to drop dragged clouds between them.
+    let mut drawn: Vec<(usize, egui::Rect)> = Vec::new();
+    let ids: Vec<ObjectId> = clouds.iter().map(|c| c.0).collect();
+    let drags = (!app.tree.search.on()).then_some(super::DRAG_CLOUDS);
+    for (at, (id, name, visible)) in clouds.into_iter().enumerate() {
         let cloud_key = format!("point_cloud:{id}");
         let r = node_row(
             rows,
-            Spec { key: &cloud_key, ..Default::default() },
+            Spec { key: &cloud_key, drag: drags, ..Default::default() },
             Row {
                 depth: depth + 1,
                 eye: Some(visible),
@@ -248,6 +253,16 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: 
                 ..Default::default()
             },
         );
+        if let Some(rect) = r.rect {
+            drawn.push((at, rect));
+        }
+        if r.drag_started {
+            // A picked row takes every picked cloud with it; any other goes alone.
+            let picked = picked(app);
+            let moved = if picked.contains(&id) { picked } else { vec![id] };
+            let nodes = moved.iter().map(|c| super::node_id(&format!("point_cloud:{c}"))).collect();
+            rows.drag_with(nodes, Some(Payload::new(CloudDrag { session: app.session.uid, clouds: moved })));
+        }
         if r.eye {
             let _ = app.run("pointcloud.edit", json!({ "cloud": id, "visible": !visible }));
         }
@@ -313,11 +328,40 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: 
         }
         super::inline_rename(app, rows.ui(), r.name_at(), &name);
     }
+    drop_clouds(app, rows.ui(), &ids, &drawn);
 }
 
-/// The clouds picked in the Browser that the design still has.
+/// Picked clouds dragged in the Browser.
+pub(crate) struct CloudDrag {
+    session: u64,
+    clouds: Vec<ObjectId>,
+}
+
+/// While clouds are dragged over the folder, a line shows where they would go; releasing there
+/// moves them, as one undo step.
+fn drop_clouds(app: &mut SolveApp, ui: &mut egui::Ui, ids: &[ObjectId], drawn: &[(usize, egui::Rect)]) {
+    let Some(dragged) = egui::DragAndDrop::payload::<Dragged>(ui.ctx()) else { return };
+    let Some(drag) = dragged.data.as_ref().and_then(|d| d.get::<CloudDrag>()).filter(|d| d.session == app.session.uid) else { return };
+    let Some(at) = ui.ctx().pointer_latest_pos().filter(|p| ui.clip_rect().contains(*p)) else { return };
+    let (Some((_, first)), Some((last, end))) = (drawn.first(), drawn.last()) else { return };
+    // Within the folder's rows, with half a row's reach past either end.
+    if !first.x_range().contains(at.x) || at.y < first.top() - first.height() / 2.0 || at.y > end.bottom() + end.height() / 2.0 {
+        return;
+    }
+    let next = drawn.iter().find(|(_, r)| at.y < r.center().y);
+    let gap = next.map_or(last + 1, |(k, _)| *k);
+    let y = next.map_or(end.bottom(), |(_, r)| r.top());
+    ui.painter().hline(end.x_range(), y, egui::Stroke::new(2.0, solidcraft_theme::Tokens::get().accent));
+    if ui.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(ui.ctx());
+        let before = ids.iter().skip(gap).find(|c| !drag.clouds.contains(c));
+        let _ = app.run("pointcloud.reorder", json!({ "clouds": drag.clouds, "before": before }));
+    }
+}
+
+/// The clouds picked in the Browser that the design still has, in the order the Browser lists them.
 pub(crate) fn picked(app: &SolveApp) -> Vec<ObjectId> {
-    app.tree.picked_clouds.iter().copied().filter(|id| app.session.doc.point_clouds.iter().any(|c| c.id == *id)).collect()
+    app.session.doc.point_clouds.iter().map(|c| c.id).filter(|id| app.tree.picked_clouds.contains(id)).collect()
 }
 
 /// Names the clouds `ids` after `name`, numbered as F2 on several bodies numbers them (`name`,
@@ -382,6 +426,8 @@ pub fn items(app: &SolveApp, id: ObjectId) -> Vec<Item> {
     if picked.len() > 1 && picked.contains(&id) {
         let all = json!({ "clouds": picked });
         menu.extend([
+            Item::action("ui.mergePointClouds", "Merge Clouds", "copy").with(all.clone()),
+            Item::sep(),
             Item::action("ui.deletePointClouds", "Delete", "delete").key("Del").with(all.clone()),
             Item::sep(),
             Item::action("ui.showPointClouds", "Show", "eye").with(all.clone()),

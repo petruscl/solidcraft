@@ -34,15 +34,21 @@ fn names(app: &SolveApp, ids: &[ObjectId]) -> String {
 
 /// Merge the chosen clouds, as one undo step.
 pub(crate) fn run(app: &mut SolveApp) {
-    let Some(mut state) = app.tree.cloud_merge.take() else { return };
+    let Some(state) = app.tree.cloud_merge.take() else { return };
     // Read before the run: the originals may be removed by it.
     let merged = names(app, &state.chosen);
-    match app.run("pointcloud.merge", json!({ "clouds": state.chosen, "keep_originals": state.keep_originals })) {
+    let params = json!({ "clouds": state.chosen, "keep_originals": state.keep_originals });
+    let title = tr!(app, "ui.point_cloud_job.merging").to_string();
+    crate::point_cloud_job::start(app, "pointcloud.merge", params, title, Box::new(move |app, result| finished(app, state, &merged, result)));
+}
+
+fn finished(app: &mut SolveApp, mut state: Dialog, merged: &str, result: Result<Value, String>) {
+    match result {
         Ok(result) => {
             let into = ObjectId::from_json(&result["cloud"]).map(|id| names(app, &[id])).unwrap_or_default();
             let points = result["points"].as_u64().unwrap_or(0).to_string();
             let mut message =
-                tr!(app, "ui.point_cloud_merge.done", clouds = merged.as_str(), name = into.as_str(), points = points.as_str()).to_owned();
+                tr!(app, "ui.point_cloud_merge.done", clouds = merged, name = into.as_str(), points = points.as_str()).to_owned();
             message.push(' ');
             let originals = if state.keep_originals { tr!(app, "ui.point_cloud_merge.kept") } else { tr!(app, "ui.point_cloud_merge.removed") };
             message.push_str(originals);
@@ -50,6 +56,10 @@ pub(crate) fn run(app: &mut SolveApp) {
             if !lost.is_empty() {
                 message.push(' ');
                 message.push_str(&tr!(app, "ui.point_cloud_merge.not_kept", what = lost.join(", ").as_str()));
+            }
+            for warning in result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                message.push(' ');
+                message.push_str(warning);
             }
             app.tree.picked_clouds.clear();
             app.set_status(message, false);

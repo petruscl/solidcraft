@@ -346,6 +346,7 @@ pub(crate) fn forget_cloud_picks(app: &mut SolveApp) {
     app.tree.cloud_rename_inline = false;
     app.tree.cloud_export = None;
     app.tree.cloud_merge = None;
+    // A running merge or export is left alone: it ends on its own design ([`crate::point_cloud_job`]).
     if app.menu.rename.as_ref().is_some_and(|r| matches!(r.what, crate::context_menu::RenameWhat::PointCloud(_) | crate::context_menu::RenameWhat::PointClouds(_))) {
         app.menu.rename = None;
     }
@@ -538,6 +539,8 @@ pub struct TreeState {
     pub(crate) cloud_rename_inline: bool,
     /// The Merge Point Clouds dialog, while it is open.
     pub(crate) cloud_merge: Option<crate::point_cloud_merge_ui::Dialog>,
+    /// The merge or export running off the window thread.
+    pub(crate) cloud_job: Option<crate::point_cloud_job::Job>,
     /// The Export Point Clouds dialog, while it is open.
     pub(crate) cloud_export: Option<crate::point_cloud_export_ui::Dialog>,
     /// The cloud a Shift+click ranges from.
@@ -1397,6 +1400,7 @@ pub(crate) fn node_id(key: &str) -> NodeId {
 const DRAG_ITEMS: u32 = 0;
 const DRAG_PLACEMENTS: u32 = 1;
 pub(crate) const DRAG_SHEETS: u32 = 2;
+const DRAG_CLOUDS: u32 = 3;
 
 /// The kinds of Browser items a Shift range spans: one kind at a time, so a range from a body
 /// never takes joints. The model's items (placements, bodies, features) are one kind; the rows
@@ -2519,6 +2523,7 @@ pub(crate) fn editors(app: &mut SolveApp, ui: &mut egui::Ui) {
     point_clouds::panel(app, ui.ctx());
     crate::point_cloud_export_ui::show(app, ui.ctx());
     crate::point_cloud_merge_ui::show(app, ui.ctx());
+    crate::point_cloud_job::show(app, ui.ctx());
     crate::sketch_attachment_ui::panel(app, ui.ctx());
 }
 

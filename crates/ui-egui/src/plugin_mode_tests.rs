@@ -21,14 +21,15 @@ fn harness() -> Harness {
     let mut mode = entry("register", "edit", json!([]));
     mode.input_schema = json!({"type":"object","x-solidcraft-mode":{"groups":[{"name":"Pairs","entries":["pick"]}],"start":"pick"}});
     let mut pick = entry("pick", "edit", json!([]));
-    pick.input_schema = json!({"type":"object","x-solidcraft-cloud-pick":true,"properties":{"pick":{"type":"object"},"start":{"type":"boolean"}}});
+    pick.input_schema = json!({"type":"object","x-solidcraft-cloud-pick":true,"x-solidcraft-cloud-escape":"back","properties":{"pick":{"type":"object"},"start":{"type":"boolean"}}});
+    let back = entry("back", "edit", json!([]));
     let mut export = entry("export", "edit", json!([]));
     export.input_schema = json!({"type":"object","x-solidcraft-host-command":"pointcloud.export"});
     let mut area = entry("polygon", "edit", json!([]));
     area.input_schema = json!({"type":"object","x-solidcraft-cloud-area":"polygon"});
     let mut form = entry("form", "edit", json!([]));
     form.input_schema = json!({"type":"object","properties":{"note":{"type":"string"}}});
-    let mut plugin = listed("align", vec![mode, pick, export, area, form]);
+    let mut plugin = listed("align", vec![mode, pick, export, area, form, back]);
     plugin.declarations.workspaces = vec![
         serde_json::from_value(json!({"id":"clouds","name":"Point Clouds","icon":"import","applies_to":["part","assembly"],"builtin_panels":["browser"],"ribbon":[{"name":"Home","groups":[{"name":"Pairs","entries":["register","export"]}]}]})).unwrap(),
     ];
@@ -300,4 +301,128 @@ fn a_cancel_that_cannot_put_every_cloud_back_says_so_and_stays() {
     assert!(said.contains('A') && said.contains("Finish"), "{said}");
     crate::plugin_mode::end(&mut h.app, End::Finish);
     assert_over(&h);
+}
+
+#[test]
+fn a_pick_entry_that_asks_for_the_sides_shows_which_cloud_is_left() {
+    for asks in [false, true] {
+        let mut h = harness();
+        let mut pick = h.app.plugin_menu.listed[0].entries[1].clone();
+        if asks {
+            pick.input_schema["properties"]["sides"] = json!({"type":"array"});
+        }
+        h.app.plugin_menu.listed[0].entries[1] = pick;
+        open_entry(&mut h.app, 0, 1);
+        let clouds: Vec<_> = h.app.session.doc.point_clouds.iter().map(|c| c.id).collect();
+        let sent = crate::plugin_cloud_pick::with_sides(&h.app, json!({"start": true}));
+        assert_eq!(sent["sides"], if asks { json!(clouds) } else { serde_json::Value::Null });
+    }
+}
+
+/// The registration mode with a cloud moved and `markers` picks shown, no run going.
+fn picking(markers: usize) -> Harness {
+    let mut h = harness();
+    open_entry(&mut h.app, 0, 0);
+    h.settle();
+    h.frames(3);
+    move_first(&mut h);
+    show_markers(&mut h, markers);
+    assert_eq!(crate::plugin_cloud_pick::pending(&h.app), (markers, 0));
+    h
+}
+
+/// What the plugin's reply would leave on screen.
+fn show_markers(h: &mut Harness, markers: usize) {
+    let cloud = h.app.session.doc.point_clouds[0].id;
+    let markers: Vec<_> = (0..markers).map(|k| json!({"cloud": cloud, "point": [0, 0, 0], "label": (k / 2 + 1).to_string()})).collect();
+    crate::plugin_cloud_pick::absorb(&mut h.app, &json!({"ok": true, "result": {"result": {"markers": markers}}}));
+}
+
+fn escape_key(pressed: bool) -> egui::Event {
+    egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() }
+}
+
+#[test]
+fn escape_takes_picks_back_one_at_a_time_before_it_cancels_the_mode() {
+    // A pending point alone, a complete pair, and pairs with one pending.
+    for markers in [1, 2, 5] {
+        let mut h = picking(markers);
+        h.frame_with(vec![escape_key(true)]);
+        assert!(h.app.plugin_menu.mode.is_some(), "{markers}: the mode was cancelled");
+        assert!(h.app.esc_handled);
+        assert_eq!(x_of_first(&h), 100.0);
+        h.frame_with(vec![escape_key(false)]);
+    }
+    let mut h = picking(0);
+    escape(&mut h);
+    assert_over(&h);
+    assert_eq!(x_of_first(&h), 0.0);
+}
+
+#[test]
+fn a_held_escape_acts_once() {
+    let mut h = picking(2);
+    h.frame_with(vec![escape_key(true)]);
+    h.settle();
+    // Held down: repeats arrive after the removal was answered and no pick is left.
+    show_markers(&mut h, 0);
+    for _ in 0..4 {
+        h.frame_with(vec![escape_key(true)]);
+    }
+    assert!(h.app.plugin_menu.mode.is_some(), "the repeat cancelled the mode");
+    h.frame_with(vec![escape_key(false)]);
+    h.frame_with(vec![escape_key(true)]);
+    h.settle();
+    assert_over(&h);
+}
+
+#[test]
+fn escape_waits_for_a_run_of_the_mode() {
+    let mut h = picking(0);
+    crate::plugin_cloud_pick::hold(&mut h.app);
+    escape(&mut h);
+    escape(&mut h);
+    assert!(h.app.plugin_menu.mode.is_some());
+    assert_eq!(crate::plugin_cloud_pick::pending(&h.app), (0, 1), "nothing else was queued");
+}
+
+#[test]
+fn escape_meant_for_command_search_takes_no_pick_back() {
+    let mut h = picking(2);
+    h.app.start("ui.palette");
+    h.settle();
+    h.frames(3);
+    assert!(h.app.ui.palette_open);
+    h.frame_with(vec![escape_key(true)]);
+    assert_eq!(crate::plugin_cloud_pick::pending(&h.app), (2, 0));
+    h.frame_with(vec![escape_key(false)]);
+    h.settle();
+    assert!(!h.app.ui.palette_open && h.app.plugin_menu.mode.is_some());
+}
+
+#[test]
+fn escape_takes_picks_back_with_pick_points_off_too() {
+    let mut h = picking(2);
+    // Pick Points pressed again: the picking ends, the picks stay.
+    open_entry(&mut h.app, 0, 1);
+    h.settle();
+    assert!(h.app.plugin_menu.cloud_pick.is_none() && h.app.plugin_menu.mode.is_some());
+    let cloud = h.app.session.doc.point_clouds[0].id;
+    for left in [1, 0] {
+        h.frame_with(vec![escape_key(true)]);
+        assert!(h.app.plugin_menu.mode.is_some(), "{left}: the mode was cancelled");
+        assert!(h.app.esc_handled);
+        assert_eq!(x_of_first(&h), 100.0);
+        let (_, waiting) = crate::plugin_mode::picks(&h.app);
+        assert_eq!(waiting.len(), 1, "one removal is asked for");
+        // What the plugin answers: the markers that are left.
+        let markers: Vec<_> = (0..left).map(|_| json!({"cloud": cloud, "point": [0, 0, 0], "label": "1"})).collect();
+        crate::plugin_cloud_pick::finished(&mut h.app, waiting[0], &json!({"ok": true, "result": {"result": {"markers": markers}}}));
+        assert_eq!(crate::plugin_mode::picks(&h.app), (left, Vec::new()));
+        h.frame_with(vec![escape_key(false)]);
+        h.settle();
+    }
+    escape(&mut h);
+    assert_over(&h);
+    assert_eq!(x_of_first(&h), 0.0);
 }

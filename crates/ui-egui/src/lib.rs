@@ -589,6 +589,7 @@ pub mod workspace;
 mod workspace_keys;
 mod point_cloud_export_ui;
 mod point_cloud_field;
+mod point_cloud_job;
 mod point_cloud_merge_ui;
 mod plugin_mode;
 mod plugin_pick_highlight;

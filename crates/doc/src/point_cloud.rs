@@ -325,7 +325,7 @@ impl PointCloud {
         self.up = up;
     }
     /// Turns the points' normals, kept in the frame of the points, as `turn` turns a direction.
-    fn turn_normals(&mut self, turn: &dyn Fn([f64; 3]) -> [f64; 3]) {
+    pub fn turn_normals(&mut self, turn: &dyn Fn([f64; 3]) -> [f64; 3]) {
         let Some(at) = self.complex.normal_columns() else { return };
         let columns = at.map(|i| self.complex.columns.get(i).map(|c| c.values.0.clone()));
         let [Some(x), Some(y), Some(z)] = columns else { return };
@@ -352,7 +352,9 @@ impl PointCloud {
     pub fn world_normal(&self, i: usize) -> Option<Vec3> {
         let at = self.complex.normal_columns()?;
         let value = |k: usize| self.complex.columns.get(k).and_then(|c| c.values.0.get(i)).map(|v| f64::from(*v));
-        Some(crate::apply_vector(&self.transform, Vec3::new(value(at[0])?, value(at[1])?, value(at[2])?)))
+        let n = Vec3::new(value(at[0])?, value(at[1])?, value(at[2])?);
+        // Unit length whatever the file held; a zero or unusable one stays zero.
+        Some(crate::apply_vector(&self.transform, n).normalized().filter(|n| n.x.is_finite() && n.y.is_finite() && n.z.is_finite()).unwrap_or(Vec3::ZERO))
     }
     /// Transform a world-space ray `(o, d)` into the raw `points` frame (before `origin` and
     /// `transform`). Because `transform` is rigid, distances along and perpendicular to the ray

@@ -99,6 +99,9 @@ pub struct PointCloudInsertResult {
     pub bounds: Option<[[f64; 3]; 2]>,
     /// What could not be read from the file, or was thinned out of it.
     pub warnings: Vec<String>,
+    /// What the file does not carry: `normals` and `colors`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
@@ -509,6 +512,10 @@ pub struct PointCloudApplySelectionResult {
     /// The clouds a split made.
     #[schemars(with = "Vec<u64>")]
     pub new_clouds: Vec<ObjectId>,
+    /// Points a filter hides that stayed in their cloud, since a filter only hides: with `keep`
+    /// the ones not selected, with `erase` the selected ones.
+    #[serde(default)]
+    pub hidden_kept: usize,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
@@ -574,6 +581,88 @@ pub struct PointCloudMergeResult {
     pub param_warnings: Vec<String>,
     /// Whether the merged clouds are still in the design, hidden.
     pub originals_kept: bool,
+    /// What was wrong with a source and what was done about it: normals that had not been turned
+    /// with the up axis, corrected in the new cloud, or that could not be confirmed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// Parameters of `pointcloud.reorder`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudReorderParams {
+    /// The clouds to move, by id or name. They keep the order they have among themselves.
+    pub clouds: Vec<IdOrName>,
+    /// The cloud they go before. Default, or null: the end of the list.
+    pub before: Option<IdOrName>,
+}
+
+/// What `pointcloud.reorder` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudReorderResult {
+    /// Every cloud's id in the order they are now listed.
+    #[schemars(with = "Vec<u64>")]
+    pub order: Vec<ObjectId>,
+    /// Whether the order changed. Nothing else about a cloud ever does.
+    pub changed: bool,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Parameters of `pointcloud.normals`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudNormalsParams {
+    /// The clouds, by id or name.
+    pub clouds: Vec<IdOrName>,
+    /// The neighbourhood a normal is fitted to, in mm. Default: each point's 16 nearest.
+    pub radius: Option<f64>,
+    /// Compute anew for clouds that already have normals. Default: false.
+    pub recompute: Option<bool>,
+    /// Turn neighbouring normals to the same side, outward or up. Default: true.
+    pub orient: Option<bool>,
+    /// Point the normals the other way. Default: false.
+    pub flip: Option<bool>,
+}
+
+/// What `pointcloud.normals` did to one cloud.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudNormals {
+    /// The cloud's id.
+    #[schemars(with = "u64")]
+    pub cloud: ObjectId,
+    pub name: String,
+    /// `computed`, `kept` (it had normals), `corrected` (they had not been turned with the up
+    /// axis), `flipped`, or `unconfirmed` (kept, but they could not be checked against the points).
+    pub action: String,
+    pub points: usize,
+    /// The neighbourhood used in mm: the median distance to the farthest of each point's
+    /// neighbours. With a given radius, that radius, or less where the limit of 48 neighbours
+    /// shortens it for half the points or more. Only when computed.
+    pub radius: Option<f64>,
+    /// The share of the points that got a normal, 0 to 1. Only when computed.
+    pub computed: Option<f64>,
+    /// The share of the points whose side was told, outward or up, 0 to 1: not those without a
+    /// normal, nor groups too flat to have an outside that stand on edge. 0 without `orient`.
+    /// Only when computed.
+    pub oriented: Option<f64>,
+    /// Groups of points with no link between them, each oriented on its own. Only when computed
+    /// with `orient`.
+    pub groups: Option<usize>,
+    /// Points with too few neighbors for a normal; theirs is zero. Only when computed.
+    pub without_normal: Option<usize>,
+}
+
+/// What `pointcloud.normals` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudNormalsResult {
+    pub clouds: Vec<PointCloudNormals>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
 }
 
 /// Parameters of `pointcloud.sample`.
@@ -729,6 +818,10 @@ pub struct PointCloudExportResult {
     pub units: String,
     /// What the clouds have and the files do not, empty when nothing was lost.
     pub not_stored: Vec<String>,
+    /// Normals that had not been turned with the up axis (written corrected) or that could not be
+    /// confirmed against the points.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,

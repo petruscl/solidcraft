@@ -165,6 +165,7 @@ const ANSWERED_ON_A_COPY: &[&str] = &[
     "file.export_urdf_options",
     "file.save_mesh",
     "frame.export_cope_dxf",
+    "pointcloud.export",
 ];
 
 /// Commands that only read the design, which can take long on a large one (a measure of every
@@ -344,7 +345,9 @@ pub(crate) fn computes_ahead(command: &str, params: &Value) -> bool {
         return true;
     }
     let area = id.split('.').next().unwrap_or_default();
-    AHEAD_AREAS.contains(&area)
+    // Of the point clouds only the two that take long: the others read or set the session's point
+    // selection, which a copy does not have.
+    (AHEAD_AREAS.contains(&area) || matches!(id, "pointcloud.merge" | "pointcloud.normals"))
         && !["export", "import", "save", "library"].iter().any(|w| id.contains(w))
         && (!names_a_file(params) || only_reads_a_design(id, params))
 }

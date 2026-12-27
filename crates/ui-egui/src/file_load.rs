@@ -3185,6 +3185,9 @@ fn land_now(app: &mut SolveApp, mut running: Running) {
                                 "file_load.opened"
                             };
                             app.set_localized_status(language.format(key, &[("name", &name)]), false);
+                            if let Some(said) = crate::point_cloud_job::insert_notice(app, &made.result) {
+                                app.set_status(said, false);
+                            }
                             if let Some(text) = left_out {
                                 crate::print_face_ui::say_left_out(app, text, true);
                             }

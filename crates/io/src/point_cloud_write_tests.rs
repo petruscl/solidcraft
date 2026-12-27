@@ -96,3 +96,23 @@ fn a_text_ply_is_read_back_as_the_binary_one() {
     let read = |bytes: &[u8]| crate::point_cloud::read_point_cloud(bytes, "a.ply", 1.0, 100).unwrap();
     assert_eq!(format!("{:?}", read(&text)), format!("{:?}", read(&binary)));
 }
+
+#[test]
+fn a_step_that_fails_stops_every_format_part_way() {
+    let written = cloud(3 * STEP_POINTS);
+    let mut formats: Vec<Option<CloudFormat>> = CloudFormat::ALL.into_iter().map(Some).collect();
+    formats.push(None); // A text PLY.
+    for format in formats {
+        let mut last = 0;
+        let mut step = |done: usize| {
+            last = done;
+            if done >= STEP_POINTS { Err(crate::IoError::Invalid("stop".into())) } else { Ok(()) }
+        };
+        let stopped = match format {
+            Some(format) => write_point_cloud_in_steps(std::slice::from_ref(&written), format, &mut step).map(drop),
+            None => write_ply_text_in_steps(&written, &mut step).map(drop),
+        };
+        assert!(stopped.is_err_and(|e| e.to_string().contains("stop")), "{format:?}");
+        assert!(last < 2 * STEP_POINTS, "{format:?}: {last}");
+    }
+}

@@ -20,9 +20,13 @@ mod restore_points;
 mod merge_points;
 #[path = "point_cloud_trim.rs"]
 mod trim_points;
+#[path = "point_cloud_normals.rs"]
+mod cloud_normals;
+#[path = "point_cloud_reorder.rs"]
+mod reorder_clouds;
 use crate::params::{bad, bool_, str_};
 use crate::schema::point_cloud::{
-    PointCloudApplySelectionParams, PointCloudApplySelectionResult, PointCloudDeleteParams, PointCloudDeleteResult, PointCloudDenoiseParams,
+    PointCloudApplySelectionParams, PointCloudApplySelectionResult, PointCloudNormalsParams, PointCloudNormalsResult, PointCloudReorderParams, PointCloudReorderResult, PointCloudDeleteParams, PointCloudDeleteResult, PointCloudDenoiseParams,
     PointCloudEditParams, PointCloudEditResult, PointCloudExportParams, PointCloudExportResult, PointCloudRestoreParams, PointCloudRestoreResult, PointCloudFilter, PointCloudFilterKeeps, PointCloudInfo, PointCloudInsertParams,
     PointCloudInsertResult, PointCloudListParams, PointCloudListResult, PointCloudMergeParams, PointCloudMergeResult, PointCloudProperty,
     PointCloudReloadParams, PointCloudReloadResult, PointCloudSampleParams, PointCloudSampleResult, PointCloudSelectParams, PointCloudSelectResult,
@@ -43,6 +47,8 @@ const TRIM_CONTRACT: TypedContract<PointCloudTrimParams> = TypedContract::new();
 const DENOISE_CONTRACT: TypedContract<PointCloudDenoiseParams> = TypedContract::new();
 
 const MERGE_CONTRACT: TypedContract<PointCloudMergeParams> = TypedContract::new();
+const REORDER_CONTRACT: TypedContract<PointCloudReorderParams> = TypedContract::new();
+const NORMALS_CONTRACT: TypedContract<PointCloudNormalsParams> = TypedContract::new();
 const EXPORT_CONTRACT: TypedContract<PointCloudExportParams> = TypedContract::new();
 const RESTORE_CONTRACT: TypedContract<PointCloudRestoreParams> = TypedContract::new();
 const SELECT_CONTRACT: TypedContract<PointCloudSelectParams> = TypedContract::new();
@@ -91,12 +97,22 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .contract(&EXPORT_CONTRACT)
         .output(output_schema_for::<PointCloudExportResult>)
-        .params("path: the file to write, its extension picking the format: .ply, .e57, .pcd, .xyz, .pts or .asc; clouds?: [id or name, …] (default: every visible cloud); separate?: bool (one file per cloud, named path-cloud.ext; default false); units?: mm|cm|m|in|ft (default mm; an E57 file is always in m); overwrite?: bool (replace files that are already there; default false) → files: [{path, clouds, points}], units, not_stored: the shown points, where they sit in the design, with normals, colors and intensity where the format holds them; not_stored says what it does not hold; text?: bool (a .ply file written as text, format ascii; default false: binary)"),
+        .params("path: the file to write, its extension picking the format: .ply, .e57, .pcd, .xyz, .pts or .asc; clouds?: [id or name, …] (default: every visible cloud); separate?: bool (one file per cloud, named path-cloud.ext; default false); units?: mm|cm|m|in|ft (default mm; an E57 file is always in m); overwrite?: bool (replace files that are already there; default false) → files: [{path, clouds, points}], units, not_stored: the shown points, where they sit in the design, with normals, colors and intensity where the format holds them; not_stored says what it does not hold, warnings what was wrong with a cloud's normals; text?: bool (a .ply file written as text, format ascii; default false: binary)"),
     CommandSpec::new("pointcloud.merge", "Merge Point Clouds", crate::checked!("pointcloud.merge", merge))
         .icon("copy")
         .contract(&MERGE_CONTRACT)
         .output(output_schema_for::<PointCloudMergeResult>)
-        .params("clouds: [id or name, …] two or more; name?, keep_originals? (default true) → cloud, points, discarded, originals_kept: a new cloud of their shown points where they sit in the design, with the colors and point properties all of them have (normals turned by each placement, deviation colorings left out); `discarded` lists what was lost; the originals are hidden, or removed with keep_originals false"),
+        .params("clouds: [id or name, …] two or more; name?, keep_originals? (default true) → cloud, points, discarded, originals_kept: a new cloud of their shown points where they sit in the design, with the colors and point properties all of them have (normals turned by each placement and unit length, deviation colorings left out); `discarded` lists what was lost, `warnings` what was wrong with a source's normals; the originals are hidden, or removed with keep_originals false"),
+    CommandSpec::new("pointcloud.reorder", "Reorder Point Clouds", crate::checked!("pointcloud.reorder", reorder_clouds::reorder))
+        .icon("list")
+        .contract(&REORDER_CONTRACT)
+        .output(output_schema_for::<PointCloudReorderResult>)
+        .params("clouds: [id or name, …] one or more, keeping the order they have among themselves; before?: id or name of the cloud they go before (default: the end) → order: every cloud's id as now listed, changed; only the order changes; one undo step"),
+    CommandSpec::new("pointcloud.normals", "Compute Normals", crate::checked!("pointcloud.normals", cloud_normals::normals))
+        .icon("edit")
+        .contract(&NORMALS_CONTRACT)
+        .output(output_schema_for::<PointCloudNormalsResult>)
+        .params("clouds: [id or name, …]; radius?: mm (the neighborhood fitted, default each point's 16 nearest); recompute?: bool (compute anew where there are normals; default false: they are kept, and corrected if they had not been turned with the up axis); orient?: bool (turn neighbors to the same side, each unconnected group outward or up; default true); flip?: bool (point them the other way) → clouds: [{cloud, name, action: computed|kept|corrected|flipped|unconfirmed, points, radius (mm actually used: less than the given one where the 48-neighbor limit shortens it), computed (share of points with a normal), oriented (share whose side was told, outward or up), groups, without_normal}], warnings; one undo step"),
     CommandSpec::new("pointcloud.select", "Select Cloud Points", crate::checked!("pointcloud.select", select))
         .icon("select")
         .noundo()
@@ -108,7 +124,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("delete")
         .contract(&APPLY_CONTRACT)
         .output(output_schema_for::<PointCloudApplySelectionResult>)
-        .params("action: erase|keep|split (erase the selected points, erase all the others of the clouds that have some selected, or move them to a new cloud of each) → points (how many were selected), new_clouds: [ids]; one undo step"),
+        .params("action: erase|keep|split (erase the selected points, erase all the others of the clouds that have some selected, or move them to a new cloud of each; points a filter hides are never erased) → points (how many were selected), new_clouds: [ids], hidden_kept (hidden points that stayed: with erase the selected ones, with keep the unselected ones); one undo step"),
     CommandSpec::new("pointcloud.denoise", "Remove Cloud Noise", crate::checked!("pointcloud.denoise", denoise))
         .icon("delete")
         .contract(&DENOISE_CONTRACT)
@@ -409,7 +425,14 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
         }
         from.push(i);
     }
-    let parts: Vec<&PointCloud> = from.iter().filter_map(|&i| s.doc.point_clouds.get(i)).collect();
+    let sources: Vec<&PointCloud> = from.iter().filter_map(|&i| s.doc.point_clouds.get(i)).collect();
+    let mut warnings = Vec::new();
+    let checked: Vec<std::borrow::Cow<PointCloud>> = if sources.iter().all(|c| c.complex.normal_columns().is_some()) {
+        sources.iter().map(|c| cloud_normals::checked(c, "in the new cloud", &mut warnings)).collect::<Result<_>>()?
+    } else {
+        sources.iter().map(|c| std::borrow::Cow::Borrowed(*c)).collect()
+    };
+    let parts: Vec<&PointCloud> = checked.iter().map(|c| c.as_ref()).collect();
     if parts.iter().any(|c| !c.complex.segments.is_empty() || !c.complex.triangles.is_empty()) {
         return Err(bad(cmd, "a cloud with segments or triangles cannot be merged"));
     }
@@ -422,10 +445,13 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     let mut values: Vec<Vec<f32>> = vec![Vec::new(); columns.len()];
     let mut turned: [Vec<f32>; 3] = Default::default();
     let mut origin = None;
+    let (all_points, mut done): (usize, usize) = (parts.iter().map(|c| c.len()).sum(), 0);
     for c in &parts {
         // Every point, filtered or not: a filter only hides, and the sources may be removed.
         let own: Vec<Option<&[f32]>> = columns.iter().map(|k| c.complex.column(&k.name, On::Point).map(|c| &*c.values.0)).collect();
         for k in 0..c.len() {
+            cloud_normals::step(cmd, "Merging points", done, all_points)?;
+            done += 1;
             let Some(w) = c.world_point(k) else { continue };
             if points.len() / 3 >= MAX_POINTS {
                 return Err(bad(cmd, format!("more than {MAX_POINTS} points")));
@@ -483,6 +509,10 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
         max_points: None,
     };
     cloud.check()?;
+    if solidcraft_doc::progress::cancelled() {
+        return Err(EngineError::Other(format!("{cmd}: canceled, nothing was changed")));
+    }
+    drop(checked);
     let doc = s.doc_mut();
     cloud.id = doc.new_object_id()?;
     let originals_kept = bool_(p, "keep_originals").unwrap_or(true);
@@ -494,7 +524,8 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         doc.point_clouds.retain(|c| !ids.contains(&c.id));
     }
-    let result = PointCloudMergeResult { cloud: cloud.id, points: total, discarded, originals_kept, param_warnings: Vec::new() };
+    solidcraft_doc::progress::item(None);
+    let result = PointCloudMergeResult { cloud: cloud.id, points: total, discarded, originals_kept, warnings, param_warnings: Vec::new() };
     doc.point_clouds.push(cloud);
     serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
 }
@@ -563,16 +594,39 @@ fn apply_selection(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let points: usize = picked.iter().map(|p| p.2).sum();
     let mut new_clouds = Vec::new();
+    let mut hidden_kept = 0;
     for (id, marked, _) in picked {
         let i = find(s, &serde_json::json!({ "cloud": id }), cmd)?;
         let c = loose(s, i, cmd)?;
         let others: Vec<bool> = marked.iter().map(|m| !m).collect();
         match action {
             "erase" => {
-                keep_points(s, i, c, &others, cmd)?;
+                // What a filter hides is never erased, selected or not.
+                let filter = c.point_filter();
+                let keep: Vec<bool> = (0..c.len())
+                    .map(|k| {
+                        let selected = marked.get(k).copied().unwrap_or(false);
+                        let hidden = selected && c.world_point(k).is_some_and(|w| !filter.keeps(k, w));
+                        hidden_kept += usize::from(hidden);
+                        !selected || hidden
+                    })
+                    .collect();
+                drop(filter);
+                keep_points(s, i, c, &keep, cmd)?;
             }
             "keep" => {
-                keep_points(s, i, c, &marked, cmd)?;
+                // What a filter hides could not be picked, and hiding is not deleting.
+                let filter = c.point_filter();
+                let keep: Vec<bool> = (0..c.len())
+                    .map(|k| {
+                        let selected = marked.get(k).copied().unwrap_or(false);
+                        let hidden = !selected && c.world_point(k).is_some_and(|w| !filter.keeps(k, w));
+                        hidden_kept += usize::from(hidden);
+                        selected || hidden
+                    })
+                    .collect();
+                drop(filter);
+                keep_points(s, i, c, &keep, cmd)?;
             }
             _ => {
                 let name = format!("{} part", c.name.chars().take(60).collect::<String>());
@@ -582,7 +636,7 @@ fn apply_selection(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     s.cloud_selection.clear();
-    Ok(serde_json::json!({"points": points, "new_clouds": new_clouds}))
+    Ok(serde_json::json!({"points": points, "new_clouds": new_clouds, "hidden_kept": hidden_kept}))
 }
 
 fn denoise(s: &mut Session, p: &Value) -> Result<Value> {
@@ -679,6 +733,18 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
         source: std::path::absolute(path).map(|a| a.to_string_lossy().to_string()).unwrap_or_else(|_| path.to_string()),
         max_points: Some(max_points as u64),
     };
+    let mut warnings = warnings;
+    let unusable = clear_unusable_normals(&mut cloud.complex);
+    if unusable > 0 {
+        warnings.push(format!("{unusable} points have a normal that is not a number; it was set to zero"));
+    }
+    let mut missing = Vec::new();
+    if cloud.complex.normal_columns().is_none() {
+        missing.push("normals".to_string());
+    }
+    if cloud.colors.is_empty() {
+        missing.push("colors".to_string());
+    }
     // The points are read as the file has them, then stood up, before `center` looks at them.
     cloud.set_up(up);
     set_colors(&mut cloud, colors.0, colors.1, colors.2);
@@ -699,6 +765,7 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
         source_points: cloud.source_points,
         bounds: bounds(&cloud),
         warnings,
+        missing,
         param_warnings: Vec::new(),
     };
     let out = serde_json::to_value(out).map_err(|e| EngineError::Other(e.to_string()))?;
@@ -706,13 +773,43 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(out)
 }
 
+/// Zeroes the normals that hold a value that is not finite; how many there were.
+fn clear_unusable_normals(complex: &mut Complex) -> usize {
+    let Some(at) = complex.normal_columns() else { return 0 };
+    let columns = at.map(|i| complex.columns.get(i).map(|c| c.values.0.clone()));
+    let [Some(x), Some(y), Some(z)] = columns else { return 0 };
+    let unusable: std::collections::BTreeSet<usize> =
+        [&x, &y, &z].iter().flat_map(|v| v.iter().enumerate().filter(|(_, v)| !v.is_finite()).map(|(i, _)| i)).collect();
+    if unusable.is_empty() {
+        return 0;
+    }
+    for i in at {
+        if let Some(column) = complex.columns.get_mut(i) {
+            let values: Vec<f32> = column.values.0.iter().enumerate().map(|(k, v)| if unusable.contains(&k) { 0.0 } else { *v }).collect();
+            column.values.0 = values.into();
+        }
+    }
+    unusable.len()
+}
+
 pub(super) fn find(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
-    let key = match p.get("cloud") {
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::String(x)) => x.clone(),
+    let clouds = &s.doc.point_clouds;
+    let by_id = |id: ObjectId| clouds.iter().position(|c| c.id == id);
+    let (found, key) = match p.get("cloud") {
+        // A number is an id, never a name.
+        Some(Value::Number(n)) => (n.as_u64().and_then(|n| by_id(ObjectId::numbered(n))), n.to_string()),
+        // A name first, so that a cloud named "2" is reached by it. The 26 characters the app and
+        // plugins send an id that is no number in are that id before any name.
+        Some(Value::String(x)) => (
+            ObjectId::decode(x)
+                .and_then(by_id)
+                .or_else(|| clouds.iter().position(|c| c.name == *x))
+                .or_else(|| clouds.iter().position(|c| c.id.to_string() == *x)),
+            x.clone(),
+        ),
         _ => return Err(bad(cmd, "`cloud` must be an id or name")),
     };
-    s.doc.point_clouds.iter().position(|c| c.id.to_string() == key || c.name == key).ok_or_else(|| bad(cmd, format!("no point cloud `{key}`")))
+    found.ok_or_else(|| bad(cmd, format!("no point cloud `{key}`")))
 }
 
 /// Placements closer than this are the same one, written again.
@@ -901,6 +998,10 @@ fn list(s: &mut Session, _: &Value) -> Result<Value> {
         .collect();
     serde_json::to_value(PointCloudListResult { clouds, param_warnings: Vec::new() }).map_err(|e| EngineError::Other(e.to_string()))
 }
+
+#[cfg(test)]
+#[path = "point_cloud_stage9_tests.rs"]
+mod stage9_tests;
 
 #[cfg(test)]
 mod tests {

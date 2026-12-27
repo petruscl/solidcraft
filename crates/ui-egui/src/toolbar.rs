@@ -3712,7 +3712,9 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
     if app.escape_owner.is_none()
         && !app.ui.palette_open
         && !crate::plugin_menu::form_open(app)
-        && (crate::plugin_cloud_pick::step_back_on_escape(app, ctx)
+        && (crate::plugin_cloud_pick::held_escape(app, ctx)
+            || crate::plugin_cloud_pick::step_back_on_escape(app, ctx)
+            || crate::plugin_cloud_pick::take_back_on_escape(app, ctx)
             || crate::plugin_mode::cancel_on_escape(app, ctx)
             || crate::plugin_cloud_pick::cancel_on_escape(app, ctx))
     {

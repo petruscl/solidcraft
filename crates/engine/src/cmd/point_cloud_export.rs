@@ -5,9 +5,9 @@ use std::path::Path;
 
 use serde_json::Value;
 use solidcraft_doc::point_cloud::{MAX_POINTS, On, PointCloud, unit_scale};
-use solidcraft_io::{CloudData, CloudFormat};
+use solidcraft_io::{CloudData, CloudFormat, IoError, STEP_POINTS};
 
-use super::merge_points;
+use super::{cloud_normals, merge_points};
 use crate::params::{bad, bool_, str_};
 use crate::schema::point_cloud::{PointCloudExportResult, PointCloudExportedFile};
 use crate::{EngineError, Result, Session};
@@ -15,18 +15,32 @@ use crate::{EngineError, Result, Session};
 const CMD: &str = "pointcloud.export";
 
 /// One cloud's shown points, placed, in a unit of `scale` millimetres. With the second value,
-/// what of the cloud cannot go in any file.
-fn data(c: &PointCloud, scale: f64) -> (CloudData, Vec<String>) {
+/// what of the cloud cannot go in any file. `step` is told how many points have been gone through,
+/// every [`STEP_POINTS`] and at the end, and stops the work with its error.
+fn data(c: &PointCloud, scale: f64, step: &mut dyn FnMut(usize) -> Result<()>) -> Result<(CloudData, Vec<String>)> {
     let filter = c.point_filter();
-    let shown: Vec<bool> = (0..c.len()).map(|i| c.world_point(i).is_some_and(|w| filter.keeps(i, w))).collect();
-    let kept = || shown.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i);
+    let mut shown: Vec<bool> = Vec::with_capacity(c.len());
+    let mut positions = Vec::new();
+    let mut kept: Vec<usize> = Vec::new();
+    for i in 0..c.len() {
+        if i.is_multiple_of(STEP_POINTS) {
+            step(i)?;
+        }
+        let point = c.world_point(i).filter(|w| filter.keeps(i, *w));
+        shown.push(point.is_some());
+        if let Some(w) = point {
+            positions.push([w.x / scale, w.y / scale, w.z / scale]);
+            kept.push(i);
+        }
+    }
+    let kept = || kept.iter().copied();
     let merge_points::Shared { columns, names, normals, discarded } = merge_points::shared(&[c]);
     // The segments and triangles among the shown points, renumbered, with their numbers.
     let (complex, _) = c.complex.induced(&shown);
     let columns = complex.columns.iter().filter(|k| k.on != On::Point || columns.iter().any(|p| p.name == k.name)).cloned().collect();
     let data = CloudData {
         name: c.name.clone(),
-        positions: kept().filter_map(|i| c.world_point(i)).map(|w| [w.x / scale, w.y / scale, w.z / scale]).collect(),
+        positions,
         normals: normals.then(|| kept().filter_map(|i| c.world_normal(i)).map(|n| [n.x as f32, n.y as f32, n.z as f32]).collect()),
         colors: (!c.colors.is_empty()).then(|| kept().map(|i| c.colors.get(i).unwrap_or([255; 3])).collect()),
         columns,
@@ -34,11 +48,12 @@ fn data(c: &PointCloud, scale: f64) -> (CloudData, Vec<String>) {
         segments: complex.segments.0.to_vec(),
         triangles: complex.triangles.0.to_vec(),
     };
-    (data, discarded)
+    step(c.len())?;
+    Ok((data, discarded))
 }
 
 /// The clouds as one, keeping the point properties all of them have; what is lost goes to `lost`.
-fn joined(clouds: &[&PointCloud], scale: f64, lost: &mut Vec<String>) -> Result<CloudData> {
+fn joined(clouds: &[&PointCloud], scale: f64, lost: &mut Vec<String>, step: &mut dyn FnMut(usize) -> Result<()>) -> Result<CloudData> {
     let merge_points::Shared { columns, names, normals, discarded } = merge_points::shared(clouds);
     lost.extend(discarded);
     let colored = clouds.iter().all(|c| !c.colors.is_empty());
@@ -54,8 +69,10 @@ fn joined(clouds: &[&PointCloud], scale: f64, lost: &mut Vec<String>) -> Result<
         ..CloudData::default()
     };
     let mut values: Vec<Vec<f32>> = vec![Vec::new(); all.columns.len()];
+    let mut before = 0;
     for c in clouds {
-        let (one, _) = data(c, scale);
+        let (one, _) = data(c, scale, &mut |i| step(before + i))?;
+        before += c.len();
         let base = all.positions.len();
         if base + one.positions.len() > MAX_POINTS {
             return Err(bad(CMD, format!("more than {MAX_POINTS} points in one file: export one file per cloud")));
@@ -87,6 +104,13 @@ fn joined(clouds: &[&PointCloud], scale: f64, lost: &mut Vec<String>) -> Result<
         column.values.0 = values.into();
     }
     Ok(all)
+}
+
+fn canceled() -> Result<()> {
+    if solidcraft_doc::progress::cancelled() {
+        return Err(EngineError::Other("export canceled".into()));
+    }
+    Ok(())
 }
 
 /// A cloud's name as part of a file name.
@@ -148,6 +172,17 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
     if clouds.is_empty() {
         return Err(bad(CMD, "there is no visible point cloud to export"));
     }
+    // Normals an earlier version left behind are written as they should be, never as stored.
+    let mut warnings = Vec::new();
+    let checked = clouds.iter().map(|c| cloud_normals::checked(c, "in the file", &mut warnings)).collect::<Result<Vec<_>>>();
+    // A cancel seen while the normals were checked is an export's cancel: nothing is written yet.
+    let checked = match checked {
+        Err(_) if solidcraft_doc::progress::cancelled() => {
+            return Err(EngineError::Other("export canceled (no file was written)".into()));
+        }
+        checked => checked?,
+    };
+    let clouds: Vec<&PointCloud> = checked.iter().map(|c| c.as_ref()).collect();
     let separate = bool_(p, "separate").unwrap_or(false);
     let overwrite = bool_(p, "overwrite").unwrap_or(false);
     let paths = if separate { paths_for(path, &clouds)? } else { vec![path.to_string()] };
@@ -164,49 +199,80 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut files: Vec<PointCloudExportedFile> = Vec::new();
     let mut lost: Vec<String> = Vec::new();
-    for (index, path) in paths.iter().enumerate() {
-        let these: Vec<&PointCloud> = match clouds.get(index).filter(|_| separate) {
+    // Progress is in points: each is gathered, then written.
+    let count = |these: &[&PointCloud]| these.iter().map(|c| c.len()).sum::<usize>();
+    let total = 2 * count(&clouds);
+    let mut before = 0;
+    let mut write = || -> Result<()> {
+    for path in &paths {
+        let these: Vec<&PointCloud> = match clouds.get(files.len()).filter(|_| separate) {
             Some(cloud) => vec![cloud],
             None => clouds.clone(),
         };
-        if solidcraft_doc::progress::cancelled() {
-            return Err(EngineError::Other(format!("export cancelled; {} file(s) were written", files.len())));
-        }
-        solidcraft_doc::progress::item(Some((path, index, paths.len())));
-        let parts = if format == CloudFormat::E57 {
-            these
-                .iter()
-                .map(|c| {
-                    let (one, discarded) = data(c, scale);
-                    lost.extend(discarded);
-                    one
-                })
-                .collect()
-        } else if let [one] = these.as_slice() {
-            let (one, discarded) = data(one, scale);
+        let points_here = count(&these);
+        let mut at = |done: usize| -> Result<()> {
+            #[cfg(test)]
+            tests::reached(before + done, total);
+            canceled()?;
+            solidcraft_doc::progress::item(Some((path, before + done, total)));
+            Ok(())
+        };
+        at(0)?;
+        let mut one_data = |c: &PointCloud, from: usize, at: &mut dyn FnMut(usize) -> Result<()>| -> Result<CloudData> {
+            let (one, discarded) = data(c, scale, &mut |i| at(from + i))?;
             lost.extend(discarded);
-            vec![one]
+            Ok(one)
+        };
+        let parts = if format == CloudFormat::E57 {
+            let mut from = 0;
+            let mut parts = Vec::new();
+            for c in &these {
+                parts.push(one_data(c, from, &mut at)?);
+                from += c.len();
+            }
+            parts
+        } else if let [one] = these.as_slice() {
+            vec![one_data(one, 0, &mut at)?]
         } else {
-            vec![joined(&these, scale, &mut lost)?]
+            vec![joined(&these, scale, &mut lost, &mut at)?]
         };
         let points = parts.iter().map(|c| c.positions.len()).sum();
         if points == 0 {
             return Err(bad(CMD, "no point is shown"));
         }
+        let mut step = |done: usize| at(points_here + done).map_err(|e| IoError::Invalid(e.to_string()));
         let written = match parts.as_slice() {
-            [one] if text => solidcraft_io::write_ply_text(one).map(|bytes| (bytes, Vec::new())),
-            _ => solidcraft_io::write_point_cloud(&parts, format),
+            [one] if text => solidcraft_io::write_ply_text_in_steps(one, &mut step).map(|bytes| (bytes, Vec::new())),
+            _ => solidcraft_io::write_point_cloud_in_steps(&parts, format, &mut step),
         };
+        // A writer a cancel stopped says only that it was canceled.
+        canceled()?;
         let (bytes, not_stored) = written.map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
         lost.extend(not_stored);
+        at(2 * points_here)?;
+        // The last chance: a file is either written whole or not at all.
+        canceled()?;
         let written = if overwrite {
             solidcraft_io::write_atomic(Path::new(path), &bytes, false)
         } else {
             // Refuses a file that appeared since the check above.
             solidcraft_io::safe_write::create_atomic(Path::new(path), &bytes)
         };
-        written.map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+        if let Err(e) = written {
+            // Canceled while it reached the disk: the writer took its temporary file away.
+            canceled()?;
+            return Err(EngineError::Other(format!("{path}: {e}")));
+        }
+        before += 2 * points_here;
         files.push(PointCloudExportedFile { path: path.clone(), clouds: these.iter().map(|c| c.name.clone()).collect(), points });
+    }
+    Ok(())
+    };
+    if let Err(error) = write() {
+        // A file is written whole or not at all; the ones finished before this one stay.
+        let done: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        let written = if done.is_empty() { "no file was written".to_string() } else { format!("already written: {}", done.join(", ")) };
+        return Err(EngineError::Other(format!("{error} ({written})")));
     }
     solidcraft_doc::progress::item(None);
     let mut not_stored: Vec<String> = Vec::new();
@@ -215,7 +281,7 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
             not_stored.push(what);
         }
     }
-    let result = PointCloudExportResult { files, units: units.to_ascii_lowercase(), not_stored, param_warnings: Vec::new() };
+    let result = PointCloudExportResult { files, units: units.to_ascii_lowercase(), not_stored, warnings, param_warnings: Vec::new() };
     serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
 }
 
