@@ -699,6 +699,12 @@ impl Menu {
             state.scroll_cursor = true;
         });
     }
+    /// [`Menu::set_cursor`] with the row highlighted at once, for a menu opened from the keyboard.
+    pub fn show_cursor(ctx: &Context, id: Id, depth: usize, index: Option<usize>) {
+        Self::set_cursor(ctx, id, depth, index);
+        let key = state_id(ctx, id);
+        ctx.data_mut(|data| data.get_temp_mut_or_default::<PopupState>(key).keyboard = true);
+    }
     /// Reveal an item by stable id, opening its ancestors and scrolling its row into view.
     pub fn reveal(ctx: &Context, id: Id, items: &[Item], item_id: &str) {
         fn find(items: &[Item], id: &str, path: &mut Vec<usize>) -> bool {
@@ -915,9 +921,10 @@ impl Menu {
             state.seeded = true;
         }
         if just_opened || state.frame.saturating_add(2) < frame {
-            let seed = state.seeded.then(|| (state.path.clone(), state.cursor.clone(), state.scroll_cursor));
+            let seed = state.seeded.then(|| (state.path.clone(), state.cursor.clone(), state.scroll_cursor, state.keyboard));
             state = PopupState::default();
-            if let Some((path, cursor, scroll)) = seed {
+            if let Some((path, cursor, scroll, keyboard)) = seed {
+                state.keyboard = keyboard;
                 state.path = path;
                 state.cursor = cursor;
                 state.scroll_cursor = scroll;

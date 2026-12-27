@@ -2317,6 +2317,22 @@ pub fn point_closest(_p: Vec3, _b: &Body, _to: Members) -> Result<Option<BodyDis
     refused("closest point")
 }
 
+/// [`point_closest`] of each of `points` against the faces `faces`.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn points_closest(_points: &[Vec3], _b: &Body, _faces: &[usize]) -> Result<Vec<Option<BodyDistance>>> {
+    refused("closest point")
+}
+
+/// Where each point is from `_b`, with the face and normal of one on it: refused.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn points_classify(_points: &[Vec3], _b: &Body) -> Result<Vec<ClassifiedPoint>> {
+    refused("classifying points with their normals")
+}
+
 /// The points of `body`'s members `to` and of the segment closest to each other.
 ///
 /// # Errors

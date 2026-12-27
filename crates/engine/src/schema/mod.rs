@@ -169,6 +169,7 @@ pub mod plastic;
 pub mod plugin;
 pub mod plugin_storage;
 pub mod point_cloud;
+pub mod point_cloud_align;
 pub mod point_cloud_deviation;
 pub mod print_face;
 pub mod pulleys;

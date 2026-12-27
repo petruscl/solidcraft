@@ -161,6 +161,7 @@ impl StraightPreview {
             }
         }
         Some(Ok(Built {
+                    clouds: None,
             interaction: None,
             scene,
             sketches: Vec::new(),

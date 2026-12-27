@@ -711,6 +711,9 @@ fn swap_in_shown(app: &mut SolveApp, mut slot: DocSlot, presenting: bool) -> Doc
         && !slot.agent_chat.has_active_turn()
         && slot.agent_chat.backend.is_none();
     if !presenting {
+        // Before the views go: a plugin's mode, and a picking mode's two panes, belong to them.
+        crate::plugin_mode::leave_document(app);
+        crate::plugin_cloud_pick::end(app);
         crate::forms_prototype::leave_document(app);
         crate::select_other::close(app);
         crate::semantic_content::leave_document(app);
@@ -857,6 +860,7 @@ fn swap_in_shown(app: &mut SolveApp, mut slot: DocSlot, presenting: bool) -> Doc
     put_view(app, slot.view);
     // Components picked in the browser are the outgoing design's: Copy must not copy them here.
     app.tree.picked_components.clear();
+    crate::browser::forget_cloud_picks(app);
     // Preferences the session holds go with the user, not the tab (#680).
     app.session.auto_project = out.session.auto_project;
     app.session.project_construction = out.session.project_construction;

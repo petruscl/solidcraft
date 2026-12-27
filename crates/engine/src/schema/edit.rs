@@ -51,6 +51,15 @@ pub struct PaletteParams {}
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PaletteResult {}
 
+/// The workspace commands are UI-owned and take no parameters.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct WorkspaceSwitchParams {}
+
+/// Headless sessions have no workspaces and produce no result.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WorkspaceSwitchResult {}
+
 /// `ui.toggle_visibility` takes nothing: it acts on the app's selection.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]

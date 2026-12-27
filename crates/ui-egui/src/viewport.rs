@@ -2415,7 +2415,7 @@ fn shown_mesh(
 /// (#1320), the reference mesh at Normal display quality, else the plan's mesh at the chosen
 /// quality (finer or coarser faces and edges alike), falling back to the reference mesh when the
 /// body has no plan.
-fn drawn_mesh(app: &SolveApp, b: &solidcraft_engine::doc::ModelBody) -> std::sync::Arc<solidcraft_engine::geom::Mesh> {
+pub(crate) fn drawn_mesh(app: &SolveApp, b: &solidcraft_engine::doc::ModelBody) -> std::sync::Arc<solidcraft_engine::geom::Mesh> {
     if crate::render_workspace::active(app) {
         return b.mesh();
     }
@@ -7037,7 +7037,7 @@ pub fn model_bounds(app: &SolveApp) -> solidcraft_engine::geom::Aabb3 {
     // A joint drag drawn by moving its bodies: its moving parts where the frame draws them.
     let bodies = joint_motions::bodies_bounds(app).unwrap_or_else(|| body_tree(app, &body_bounds(app, &st)).union);
     let mut b = bodies.union(&sketch_bounds(app, &st));
-    for c in solidcraft_engine::view::shown_point_clouds(&app.session) {
+    for c in solidcraft_engine::view::shown_point_clouds(&app.session).filter(|c| !crate::plugin_cloud_pick::hidden_in_view(app, c.id)) {
         for p in c.world_corners().into_iter().flatten() {
             b.add(p);
         }
@@ -8217,7 +8217,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -
     let mut best_cloud = Near::new(all);
     let cloud_max = if through || wireframe { None } else { hidden_from.map(|t| t + slack) };
     for raw_cloud in solidcraft_engine::view::shown_point_clouds(s) {
-        if raw_cloud.is_empty() {
+        if raw_cloud.is_empty() || crate::plugin_cloud_pick::hidden_in_view(app, raw_cloud.id) {
             continue;
         }
         let index = app.viewport.cloud_pick_index.of(raw_cloud.points.values());
@@ -10395,6 +10395,7 @@ fn highlighted_cow(app: &SolveApp) -> std::borrow::Cow<'_, [Sel]> {
     if app.dialog.is_none()
         && app.tree.redefine.is_none()
         && app.viewport.text_drag.is_none()
+        && crate::plugin_menu::form_picks(app).is_empty()
         && crate::joint_handles::began_on(app).is_none()
         && crate::agent_chat::hovered_chip(app).is_empty()
     {
@@ -13818,7 +13819,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             && !app.viewport.draw_drag_handled
             && !last_release_moved_value
         {
-            if crate::sketch_move_ui::anchor_click(app, &proj, p) {
+            if crate::plugin_cloud_pick::click(app, &proj, p, &hits) {
+                // A plugin is picking cloud points: the click is its, and selects nothing else.
+            } else if crate::sketch_move_ui::anchor_click(app, &proj, p) {
                 // Setting the anchor must never replace the entity selection.
             } else if crate::browser_canvas::click(app, &proj, p, add, allow_toggle) {
                 // Calibrate Canvas: the click sets Point A or B on the image (#9108); Trace Region: it picks a
@@ -14792,9 +14795,12 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
         crate::feature_dims::drag_end(app);
     }
+    // A plugin moving point clouds takes left drags: no box selection starts while it does.
+    let moving_clouds = crate::plugin_cloud_pick::drag(app, ui, &proj, &resp, primary_nav.is_none() && mode.is_none());
     // Box selection also follows a pen or finger moved on after a hold, including in a tool.
     // Placing the anchor never adds or removes entity picks.
     if app.viewport.pen_sketch_stroke.is_none()
+        && !moving_clouds
         && (hold_box || app.tool.is_none() && !ink_drag && !held)
         && !app.dialog.as_ref().is_some_and(crate::sketch_move_ui::placing_anchor)
         && primary_nav.is_none()
@@ -14860,6 +14866,10 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::ref_images::show(app, ui, &painter, &proj);
     crate::browser_canvas::paint_marks(app, &painter, &proj);
     crate::point_clouds::show(app, &painter, &proj);
+    crate::plugin_cloud_pick::paint(app, &painter, &proj);
+    // Over the clouds, which may cover the faces.
+    crate::plugin_pick_highlight::paint(app, &painter, &proj);
+    crate::point_clouds::legend(app, &painter, proj.rect);
     crate::dialogs_assembly::origins(app, &painter, &proj);
     if !crate::joint_handles::visible(app) {
         crate::dialogs_assembly::joint_glyphs(app, &painter, &proj);
@@ -15354,6 +15364,7 @@ pub(crate) fn select(app: &mut SolveApp, sel: Option<Sel>, add: bool, toggle: bo
         // V, Delete and the other commands then act on what the click picked (#34383).
         app.tree.picked_joints.clear();
         app.tree.picked_components.clear();
+        app.tree.picked_clouds.clear();
     }
     match sel {
         Some(x) => {
@@ -16189,6 +16200,7 @@ fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: b
         || app.dialog.is_some()
         || app.viewport.text_drag.is_some()
         || !crate::agent_chat::hovered_chip(app).is_empty()
+        || !crate::plugin_menu::form_picks(app).is_empty()
         || app.session.selection.iter().any(|x| matches!(x, Sel::Vertex { .. } | Sel::PointCloudPoint { .. }));
     let highlighted = needs_highlighted.then(|| highlighted_cow(app));
     if !points.is_empty() {
@@ -16242,7 +16254,8 @@ fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: b
         for x in items {
             let point = match x {
                 Sel::Vertex { body, point } if app.display_opacity(body) > 0.0 => Some(*point),
-                Sel::PointCloudPoint { cloud, index, point } => match &preview_cloud {
+                // A half of a split window shows the picks of its own cloud only.
+                Sel::PointCloudPoint { cloud, index, point } if !crate::plugin_cloud_pick::hidden_in_view(app, *cloud) => match &preview_cloud {
                     Some(c) if c.id == *cloud => c.world_point(*index),
                     _ => Some(*point),
                 },
@@ -16255,6 +16268,7 @@ fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: b
     }
     if let Some(hit @ (Hit::Vertex { point, .. } | Hit::PointCloudPoint { point, .. })) = &app.viewport.hover
         && !matches!(hit, Hit::Vertex { body, .. } if app.display_opacity(body) <= 0.0)
+        && !matches!(hit, Hit::PointCloudPoint { cloud, .. } if crate::plugin_cloud_pick::hidden_in_view(app, *cloud))
         && let Some(p) = proj.to_screen(*point)
     {
         painter.circle(p, 4.5, t.hover_edge_halo, Stroke::new(1.5, t.hover_edge));
@@ -17265,6 +17279,9 @@ fn axis_center(app: &SolveApp, rect: Rect) -> Pos2 {
 pub(crate) const AXIS_CENTER_LIFT: f32 = 4.0;
 
 fn compass_enabled(app: &SolveApp) -> bool {
+    if crate::plugin_cloud_pick::hides_gizmo(app) {
+        return false;
+    }
     let views = &app.docs.views;
     app.viewport.compass_view.and_then(|id| views.get(id)).unwrap_or_else(|| views.active()).compass
 }

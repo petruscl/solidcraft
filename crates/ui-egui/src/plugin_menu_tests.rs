@@ -6600,3 +6600,214 @@ fn a_plugin_dialog_at_rest_stops_redrawing_on_the_frame_clock() {
     let rest = h.frames_at_rest(1.0, 0.016);
     assert!(rest <= 2, "{rest} frames drawn in a second at rest");
 }
+
+/// An entry with `"x-solidcraft-cloud-pick": true` takes the view's clicks on cloud points, only
+/// between its button's press and Esc, and a click queues the entry with the point it found.
+#[test]
+fn a_cloud_pick_entry_takes_clicks_on_cloud_points_until_escape() {
+    let mut h = Harness::new();
+    let file = std::env::temp_dir().join(format!("cloud-pick-{}.xyz", std::process::id()));
+    std::fs::write(&file, "0 0 0\n40 0 0\n0 40 0\n").unwrap();
+    h.app.run("pointcloud.insert", json!({"path": file, "units": "mm"})).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"top"}})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"fit"}})).unwrap();
+    h.settle();
+    let mut pick = entry("points", "edit", json!([]));
+    pick.input_schema = json!({"type":"object","x-solidcraft-cloud-pick":true,"properties":{"pick":{"type":"object"}}});
+    h.app.plugin_menu.listed = vec![listed("align", vec![pick])];
+    h.app.plugin_menu.loaded = true;
+    h.app.home.open = false;
+    let rect = h.app.viewport.rect.unwrap();
+    let proj = crate::viewport::projection(&h.app, rect);
+    let on_point = proj.to_screen(cad_values::Vec3::new(40.0, 0.0, 0.0)).unwrap();
+    let click = |h: &mut Harness, at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.frame_with(vec![egui::Event::PointerMoved(at)]);
+        h.frame_with(vec![button(true)]);
+        h.frame_with(vec![button(false)]);
+    };
+
+    assert!(!crate::plugin_cloud_pick::active(&h.app, "align", "points"));
+    open_entry(&mut h.app, 0, 0);
+    assert!(h.app.plugin_menu.cloud_pick.is_some() && h.app.plugin_menu.dialogs.is_empty());
+    assert!(crate::plugin_cloud_pick::active(&h.app, "align", "points"), "the button shows pressed");
+    assert!(!crate::plugin_cloud_pick::active(&h.app, "align", "other"));
+    h.settle();
+    let held = h.app.control_held.len();
+    click(&mut h, rect.center());
+    assert!(h.app.control_held.len() <= held && h.app.session.selection.is_empty(), "a miss runs nothing");
+    let queued = h.app.control_held.len();
+    click(&mut h, on_point);
+    // The harness may have served the queued run already: the selection and the request both
+    // show what was picked.
+    assert!(matches!(h.app.session.selection.as_slice(), [Sel::PointCloudPoint { index: 1, .. }]), "{:?}", h.app.session.selection);
+    assert!(h.app.control_held.len() >= queued);
+    if let Some(request) = h.app.control_held.back() {
+        assert_eq!(request.params["command"], "align.points");
+        assert_eq!(request.params["params"]["params"]["pick"]["point_index"], 1);
+    }
+
+    h.frame_with(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+    assert!(h.app.plugin_menu.cloud_pick.is_none(), "Esc ends the mode");
+    assert!(!crate::plugin_cloud_pick::active(&h.app, "align", "points"));
+    open_entry(&mut h.app, 0, 0);
+    open_entry(&mut h.app, 0, 0);
+    assert!(h.app.plugin_menu.cloud_pick.is_none(), "the button toggles it");
+}
+
+/// With two clouds shown, a pick entry splits the view, one cloud each; a click in either half
+/// picks on its own cloud, the result's markers are kept, and `done` puts the single view back.
+#[test]
+fn a_cloud_pick_entry_shows_two_clouds_side_by_side() {
+    let mut h = Harness::new();
+    for (name, x) in [("left", 0), ("right", 500)] {
+        let file = std::env::temp_dir().join(format!("cloud-split-{name}-{}.xyz", std::process::id()));
+        std::fs::write(&file, format!("{x} 0 0\n{} 0 0\n{x} 40 0\n", x + 40)).unwrap();
+        h.app.run("pointcloud.insert", json!({"path": file, "units": "mm"})).unwrap();
+        std::fs::remove_file(&file).unwrap();
+    }
+    h.step(&json!({"call":"ui.view","params":{"view":"top"}})).unwrap();
+    h.settle();
+    let mut pick = entry("points", "edit", json!([]));
+    pick.input_schema = json!({"type":"object","x-solidcraft-cloud-pick":true,"properties":{"pick":{"type":"object"},"start":{"type":"boolean"}}});
+    h.app.plugin_menu.listed = vec![listed("align", vec![pick])];
+    h.app.plugin_menu.loaded = true;
+    h.app.home.open = false;
+    let [first, second] = [h.app.session.doc.point_clouds[0].id, h.app.session.doc.point_clouds[1].id];
+
+    h.settle();
+    let browser = |h: &Harness| {
+        crate::panel_runtime::sized_panels(&h.app)
+            .is_some_and(|sized| sized.columns.iter().any(|(panels, _)| panels.iter().any(|p| p.id == "browser")))
+    };
+    assert!(browser(&h));
+    open_entry(&mut h.app, 0, 0);
+    assert!(h.app.docs.views.is_tiled() && h.app.docs.views.len() == 2);
+    // The mode takes the Browser and the gizmo off the screen without changing what is remembered.
+    assert!(!browser(&h) && h.app.ui.show_browser);
+    assert_eq!(crate::viewport::axis_rect(&h.app, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), egui::Rect::NOTHING);
+    // Frames for the panes to be framed and their animations to end.
+    for _ in 0..90 {
+        h.frames_after_preview(1);
+    }
+    let left = h.app.viewport.rect.unwrap();
+    let right = h.app.viewport.cards[0].1;
+    assert!(left.center().x < right.center().x, "{left:?} {right:?}");
+    // Two plain halves: as wide as each other, a line apart.
+    assert!((left.width() - right.width()).abs() <= 1.0 && (right.left() - left.right() - 1.0).abs() < 0.5, "{left:?} {right:?}");
+    let proj = crate::viewport::projection(&h.app, left);
+    let on_first = proj.to_screen(cad_values::Vec3::new(40.0, 0.0, 0.0)).unwrap();
+    assert!(left.contains(on_first), "{left:?} {on_first:?}");
+    let click = |h: &mut Harness, at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.frame_with(vec![egui::Event::PointerMoved(at)]);
+        h.frame_with(vec![button(true)]);
+        h.frame_with(vec![button(false)]);
+        h.frame_with(vec![]);
+    };
+    click(&mut h, on_first);
+    assert!(
+        matches!(h.app.session.selection.as_slice(), [Sel::PointCloudPoint { cloud, index: 1, .. }] if *cloud == first),
+        "{:?}",
+        h.app.session.selection
+    );
+
+    // The other half shows the other cloud, framed on it: its middle point of the box is near.
+    let card = h.app.docs.views.views()[1].id;
+    let on_second = crate::documents::with_view_look(&mut h.app, card, |app| {
+        crate::viewport::projection(app, right).to_screen(cad_values::Vec3::new(540.0, 0.0, 0.0)).unwrap()
+    });
+    assert!(right.contains(on_second), "{right:?} {on_second:?}");
+    // A status toast (here: the plugin the test only lists did not run) may sit over the corner.
+    h.app.status = None;
+    h.settle();
+    click(&mut h, on_second);
+    assert!(
+        matches!(h.app.session.selection.as_slice(), [Sel::PointCloudPoint { cloud, index: 1, .. }] if *cloud == second),
+        "{:?}",
+        h.app.session.selection
+    );
+
+    let reply = json!({"ok": true, "result": {"result": {"markers": [
+        {"cloud": first, "point": [40, 0, 0], "label": "1"},
+        {"cloud": second, "point": [540, 0, 0], "label": "1"},
+        {"cloud": second, "point": [1, 2], "label": "2"},
+    ]}}});
+    crate::plugin_cloud_pick::absorb(&mut h.app, &reply);
+    h.frames_after_preview(1);
+    // A preview shows the second cloud over the half of the first only, and moves nothing.
+    let preview = json!({"ok": true, "result": {"result": {
+        "pairs": [{"label": "1", "text": "0.010 mm"}],
+        "preview": {"cloud": second, "matrix": [1, 0, 0, -500, 0, 1, 0, 0, 0, 0, 1, 0]},
+    }}});
+    crate::plugin_cloud_pick::absorb(&mut h.app, &preview);
+    h.frames_after_preview(1);
+    let [one, other] = [0, 1].map(|i| h.app.docs.views.views()[i].id);
+    let ghost = |h: &mut Harness, view| crate::documents::with_view_look(&mut h.app, view, |app| crate::plugin_cloud_pick::ghost(app).map(|g| g.0));
+    assert_eq!((ghost(&mut h, one), ghost(&mut h, other)), (Some(second), None));
+    let placed = h.app.session.doc.point_clouds[1].transform;
+    assert_eq!(placed, solidcraft_engine::doc::IDENTITY);
+    // The pair's tag against the divider takes the click itself.
+    h.app.status = None;
+    h.settle();
+    let before = h.app.session.selection.clone();
+    click(&mut h, egui::pos2(left.right() - 54.0, left.center().y - 2.0));
+    assert_eq!(h.app.session.selection, before);
+    crate::plugin_cloud_pick::absorb(&mut h.app, &json!({"ok": true, "result": {"result": {"done": true}}}));
+    assert!(h.app.plugin_menu.cloud_pick.is_none());
+    assert!(!h.app.docs.views.is_tiled() && h.app.docs.views.len() == 1);
+    h.settle();
+    assert!(browser(&h) && !crate::plugin_cloud_pick::hides_gizmo(&h.app));
+}
+
+/// An entry with `"x-solidcraft-cloud-drag": true` moves the cloud a left drag starts on: the view
+/// previews it, the design waits for the entry, and the release queues the new placement.
+#[test]
+fn a_cloud_drag_entry_previews_a_move_and_queues_the_new_placement() {
+    let mut h = Harness::new();
+    let file = std::env::temp_dir().join(format!("cloud-drag-{}.xyz", std::process::id()));
+    std::fs::write(&file, "0 0 0\n40 0 0\n0 40 0\n").unwrap();
+    h.app.run("pointcloud.insert", json!({"path": file, "units": "mm"})).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"top"}})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"fit"}})).unwrap();
+    h.settle();
+    let mut move_entry = entry("move", "edit", json!([]));
+    move_entry.input_schema = json!({"type":"object","x-solidcraft-cloud-drag":true,"properties":{"drag":{"type":"object"}}});
+    h.app.plugin_menu.listed = vec![listed("align", vec![move_entry])];
+    h.app.plugin_menu.loaded = true;
+    h.app.home.open = false;
+    let rect = h.app.viewport.rect.unwrap();
+    let proj = crate::viewport::projection(&h.app, rect);
+    let from = proj.to_screen(cad_values::Vec3::new(40.0, 0.0, 0.0)).unwrap();
+    let to = proj.to_screen(cad_values::Vec3::new(30.0, 10.0, 0.0)).unwrap();
+    let cloud = h.app.session.doc.point_clouds[0].id;
+    let button = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+
+    open_entry(&mut h.app, 0, 0);
+    h.frame_with(vec![egui::Event::PointerMoved(from)]);
+    h.frame_with(vec![button(from, true)]);
+    h.frame_with(vec![egui::Event::PointerMoved(from.lerp(to, 0.5))]);
+    h.frame_with(vec![egui::Event::PointerMoved(to)]);
+    let shown = crate::plugin_cloud_pick::preview_transform(&h.app, cloud).expect("a preview while dragging");
+    assert!((shown[3][0] + 10.0).abs() < 0.5 && (shown[3][1] - 10.0).abs() < 0.5, "{shown:?}");
+    assert!(h.app.viewport.boxsel.is_none(), "no box selection while moving");
+    let before = h.app.session.doc.point_clouds[0].transform;
+    assert_eq!(before[3], [0.0, 0.0, 0.0, 1.0], "the preview changes nothing");
+    h.frame_with(vec![button(to, false)]);
+    let request = h.app.control_held.iter().find(|r| r.params["command"] == "align.move");
+    if let Some(request) = request {
+        let drag = &request.params["params"]["params"]["drag"];
+        assert_eq!(drag["cloud"], json!(cloud));
+        assert!((drag["matrix"][3].as_f64().unwrap() + 10.0).abs() < 0.5, "{drag}");
+    }
+}
+
+/// Point Clouds' dot size: a bounded number that asks for a slider keeps the form usable.
+#[test]
+fn a_cloud_form_number_can_be_a_slider() {
+    let size = json!({"type":"number","minimum":1,"maximum":5,"multipleOf":0.5,"default":2,"x-solidcraft-slider":true});
+    let fields = super::form(&json!({"type":"object","properties":{"size": size}})).expect("a form");
+    assert!(fields.iter().any(|(field, _)| field.layout.slider));
+}

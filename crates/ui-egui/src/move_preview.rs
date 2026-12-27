@@ -429,6 +429,7 @@ impl MovePreview {
         let mut replaced = if copy { Vec::new() } else { bodies };
         replaced.extend(cache.welds.iter().flat_map(|(weld, _)| weld.beads.iter().map(|b| b.name.clone())));
         let built = |scene: GpuScene, bounds: Aabb3, layer: Option<Layer>| Built {
+            clouds: None,
             interaction: None,
             scene,
             sketches: Vec::new(),

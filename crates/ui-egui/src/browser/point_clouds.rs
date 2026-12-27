@@ -1,5 +1,5 @@
 //! The Point Clouds folder of the Browser (#5151): an eye per cloud and for the folder, a menu,
-//! and the Edit Point Cloud card: the file's units, the size of the dots (when some points are
+//! and the Edit Point Cloud card: the file's units, the number of dots (when some points are
 //! dots), how the cloud is coloured (its colours, one colour, a ramp over a property, its range
 //! on a track, or the palette of a label, with its legend), and its filters (a range on a track,
 //! played with ▶ or Space, or the values of a label picked in its legend). Each track shows how
@@ -236,31 +236,165 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: 
         let r = node_row(
             rows,
             Spec { key: &cloud_key, ..Default::default() },
-            Row { depth: depth + 1, eye: Some(visible), icon: "point", label: &name, name: true, dim: !visible || !shown, ..Default::default() },
+            Row {
+                depth: depth + 1,
+                eye: Some(visible),
+                icon: "point",
+                label: &name,
+                name: true,
+                rename: true,
+                dim: !visible || !shown,
+                selected: app.tree.picked_clouds.contains(&id),
+                ..Default::default()
+            },
         );
         if r.eye {
             let _ = app.run("pointcloud.edit", json!({ "cloud": id, "visible": !visible }));
         }
-        if r.double {
+        let adding = !r.keyed && rows.ui().input(|i| i.modifiers.command || i.modifiers.ctrl);
+        let ranging = !r.keyed && rows.ui().input(|i| i.modifiers.shift);
+        if r.clicked {
+            // A plain pick lets the rest go; a form keeps what it was given.
+            if !adding && !ranging && app.dialog.is_none() {
+                if !app.session.selection.is_empty() {
+                    let _ = app.run("select.clear", json!({}));
+                }
+                app.tree.picked_components.clear();
+                app.tree.picked_canvases.clear();
+                app.tree.picked_joints.clear();
+            }
+            let anchor = app.tree.cloud_anchor.filter(|a| ranging && app.session.doc.point_clouds.iter().any(|c| c.id == *a));
+            if let Some(anchor) = anchor {
+                // Every row from the anchor to this one; Ctrl keeps what was picked besides.
+                let ids: Vec<ObjectId> = app.session.doc.point_clouds.iter().map(|c| c.id).collect();
+                let at = |wanted| ids.iter().position(|c| *c == wanted);
+                if let (Some(from), Some(to)) = (at(anchor), at(id)) {
+                    let mut picked = if adding { app.tree.picked_clouds.clone() } else { Vec::new() };
+                    for c in ids.iter().skip(from.min(to)).take(from.abs_diff(to) + 1) {
+                        if !picked.contains(c) {
+                            picked.push(*c);
+                        }
+                    }
+                    app.tree.picked_clouds = picked;
+                }
+            } else {
+                app.tree.cloud_anchor = Some(id);
+                if !adding {
+                    app.tree.picked_clouds = vec![id];
+                } else if app.tree.picked_clouds.contains(&id) {
+                    app.tree.picked_clouds.retain(|c| *c != id);
+                } else {
+                    app.tree.picked_clouds.push(id);
+                }
+            }
+        }
+        // As the other rows: a slower second click renames, a double-click opens.
+        if r.slow_rename && !adding && !ranging && app.dialog.is_none() {
+            super::start_inline_rename(app, crate::context_menu::RenameWhat::PointCloud(id), r.name_at());
+        } else if r.double {
             app.tree.cloud_panel = Some(CloudPanel::new(app, id));
         }
         if let Some(p) = r.secondary {
             acts.menu = Some((p, Target::PointCloud { id }));
         }
+        // F2 on picked clouds: the editor opens in the first of their rows.
+        if app.tree.cloud_rename_inline
+            && let Some(rename) = app.menu.rename.as_mut()
+            && match &rename.what {
+                crate::context_menu::RenameWhat::PointCloud(c) => *c == id,
+                crate::context_menu::RenameWhat::PointClouds(list) => list.first() == Some(&id),
+                _ => false,
+            }
+            && let Some(row_id) = r.name_at().row_id
+        {
+            rename.inline = true;
+            rename.inline_id = Some(row_id);
+            app.tree.cloud_rename_inline = false;
+        }
+        super::inline_rename(app, rows.ui(), r.name_at(), &name);
     }
 }
 
-/// The menu of a point cloud.
+/// The clouds picked in the Browser that the design still has.
+pub(crate) fn picked(app: &SolveApp) -> Vec<ObjectId> {
+    app.tree.picked_clouds.iter().copied().filter(|id| app.session.doc.point_clouds.iter().any(|c| c.id == *id)).collect()
+}
+
+/// Names the clouds `ids` after `name`, numbered as F2 on several bodies numbers them (`name`,
+/// `name (2)`, ...), skipping names other clouds have. One undo step.
+pub(crate) fn rename_all(app: &mut SolveApp, ids: &[ObjectId], name: &str) -> Result<(), String> {
+    let mut taken: Vec<String> = app.session.doc.point_clouds.iter().filter(|c| !ids.contains(&c.id)).map(|c| c.name.clone()).collect();
+    let depth = app.session.undo.len();
+    let mut result = Ok(());
+    for id in ids {
+        let free = std::iter::once(name.to_string())
+            .chain((2..).map(|k| format!("{name} ({k})")))
+            .find(|n| !taken.contains(n))
+            .unwrap_or_default();
+        result = app.run("pointcloud.edit", json!({ "cloud": id, "name": free })).map(|_| ());
+        if result.is_err() {
+            break;
+        }
+        taken.push(free);
+    }
+    merge_undo(app, depth);
+    result
+}
+
+/// Makes one undo step of those past `depth`.
+pub(crate) fn merge_undo(app: &mut SolveApp, depth: usize) {
+    if app.session.undo.len() > depth + 1 {
+        let keep = app.session.undo.get(depth).cloned();
+        app.session.undo.truncate(depth);
+        app.session.undo.extend(keep);
+    }
+}
+
+/// Deletes, shows or hides several clouds as one undo step.
+pub(crate) fn act_on(app: &mut SolveApp, ids: &[ObjectId], visible: Option<bool>) {
+    let depth = app.session.undo.len();
+    for id in ids {
+        let ran = match visible {
+            Some(visible) => app.run("pointcloud.edit", json!({ "cloud": id, "visible": visible })),
+            None => app.run("pointcloud.delete", json!({ "cloud": id })),
+        };
+        if ran.is_err() {
+            break;
+        }
+    }
+    merge_undo(app, depth);
+    if visible.is_none() {
+        app.tree.picked_clouds.clear();
+    }
+}
+
+/// The menu of a point cloud. On one of several picked, Delete, Show and Hide act on them all.
 pub fn items(app: &SolveApp, id: ObjectId) -> Vec<Item> {
     let visible = app.session.doc.point_clouds.iter().find(|c| c.id == id).is_some_and(|c| c.visible);
-    vec![
+    let mut menu = vec![
         Item::action("ui.editPointCloud", "Edit Point Cloud", "edit").with(json!({ "cloud": id })),
         Item::action("scan.align", "Align Scan", "align").with(json!({ "cloud": id })),
+        Item::action("ui.rename", "Rename", "rename").with(json!({ "cloud": id })),
+        Item::action("ui.exportPointClouds", "Export…", "export").with(json!({ "cloud": id })),
         Item::sep(),
-        Item::action("pointcloud.delete", "Delete", "delete").with(json!({ "cloud": id })),
-        Item::sep(),
-        Item::action("pointcloud.edit", "Show/Hide", "eye").key("V").with(json!({ "cloud": id, "visible": !visible })),
-    ]
+    ];
+    let picked = picked(app);
+    if picked.len() > 1 && picked.contains(&id) {
+        let all = json!({ "clouds": picked });
+        menu.extend([
+            Item::action("ui.deletePointClouds", "Delete", "delete").key("Del").with(all.clone()),
+            Item::sep(),
+            Item::action("ui.showPointClouds", "Show", "eye").with(all.clone()),
+            Item::action("ui.hidePointClouds", "Hide", "eye").with(all),
+        ]);
+    } else {
+        menu.extend([
+            Item::action("pointcloud.delete", "Delete", "delete").with(json!({ "cloud": id })),
+            Item::sep(),
+            Item::action("pointcloud.edit", "Show/Hide", "eye").key("V").with(json!({ "cloud": id, "visible": !visible })),
+        ]);
+    }
+    menu
 }
 
 pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
@@ -310,12 +444,6 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
             if dots > 0 {
                 if dots < c.len() {
                     ui_kit::row(ui, solidcraft_ui_text::tr_label("Dots"), |ui| ui.label(dots.to_string()));
-                }
-                let mut size = c.point_size;
-                if ui_kit::row(ui, tr!("ui.point_cloud_size"), |ui| ui_kit::slider(ui, &mut size, 0.5..=16.0, Default::default()))
-                    .changed()
-                {
-                    edit = Some(json!({ "cloud": c.id, "point_size": size }));
                 }
             }
             let units: Vec<&str> = UNITS.iter().map(|(u, _)| *u).collect();
@@ -576,7 +704,7 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
         crate::network_prompt::reload_cloud(app, c.id, &c.source);
     }
     if let Some(p) = edit
-        && app.run("pointcloud.edit", p).is_ok()
+        && edit_cloud(app, p)
     {
         // One undo step for the whole edit.
         if app.session.undo.len() > m.depth + 1 {
@@ -588,9 +716,92 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
     app.tree.cloud_panel = if closed || action == ui_kit::Action::Cancel { None } else { Some(m) };
 }
 
+/// Runs the card's edit. The dot size is one setting of the design: every cloud takes it.
+fn edit_cloud(app: &mut SolveApp, edit: Value) -> bool {
+    app.run("pointcloud.edit", edit).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn a_cloud_click_picks_it_and_ctrl_click_adds_another() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.ui.show_browser = true;
+        let file = std::env::temp_dir().join(format!("solidcraft-cloud-pick-{}.xyz", std::process::id()));
+        std::fs::write(&file, "0 0 0\n10 0 0\n").unwrap();
+        for name in ["one", "two"] {
+            h.app.run("pointcloud.insert", json!({"path": file.to_string_lossy(), "name": name})).unwrap();
+        }
+        std::fs::remove_file(&file).unwrap();
+        let [one, two] = [h.app.session.doc.point_clouds[0].id, h.app.session.doc.point_clouds[1].id];
+        h.settle();
+        let row = |name: &str| crate::browser::drawn_rows().into_iter().find(|r| r.0 == name).unwrap().1.center();
+        let mut click = |at: egui::Pos2, command: bool| {
+            let modifiers = egui::Modifiers { command, ctrl: command, ..Default::default() };
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers };
+            h.frame_with(vec![egui::Event::ModifiersChanged(modifiers), egui::Event::PointerMoved(at)]);
+            h.frame_with(vec![button(true)]);
+            h.frame_with(vec![button(false)]);
+            h.frame_with(vec![]);
+            h.app.tree.picked_clouds.clone()
+        };
+        assert_eq!(click(row("one"), false), [one]);
+        assert_eq!(click(row("two"), true), [one, two]);
+        assert_eq!(click(row("one"), true), [two]);
+    }
+
+    #[test]
+    fn shift_click_takes_the_range_and_delete_takes_every_picked_cloud() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.ui.show_browser = true;
+        let file = std::env::temp_dir().join(format!("solidcraft-cloud-range-{}.xyz", std::process::id()));
+        std::fs::write(&file, "0 0 0\n10 0 0\n").unwrap();
+        for name in ["one", "two", "three", "four"] {
+            h.app.run("pointcloud.insert", json!({"path": file.to_string_lossy(), "name": name})).unwrap();
+        }
+        std::fs::remove_file(&file).unwrap();
+        let ids: Vec<_> = h.app.session.doc.point_clouds.iter().map(|c| c.id).collect();
+        h.settle();
+        let row = |name: &str| crate::browser::drawn_rows().into_iter().find(|r| r.0 == name).unwrap().1.center();
+        let (one, three) = (row("one"), row("three"));
+        for (at, shift) in [(one, false), (three, true)] {
+            let modifiers = egui::Modifiers { shift, ..Default::default() };
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers };
+            h.frame_with(vec![egui::Event::ModifiersChanged(modifiers), egui::Event::PointerMoved(at)]);
+            h.frame_with(vec![button(true)]);
+            h.frame_with(vec![button(false)]);
+            h.frame_with(vec![]);
+        }
+        assert_eq!(h.app.tree.picked_clouds, ids[..3]);
+        assert!(super::items(&h.app, ids[1]).iter().any(|i| i.id == "ui.deletePointClouds"));
+        assert!(super::items(&h.app, ids[3]).iter().any(|i| i.id == "pointcloud.delete"));
+        let steps = h.app.session.undo.len();
+        super::act_on(&mut h.app, &ids[..3], Some(false));
+        assert!(h.app.session.doc.point_clouds.iter().take(3).all(|c| !c.visible));
+        assert_eq!(h.app.session.undo.len(), steps + 1);
+        crate::delete::delete_selection(&mut h.app);
+        assert_eq!(h.app.session.doc.point_clouds.len(), 1);
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.app.session.doc.point_clouds.len(), 4);
+    }
+
+    #[test]
+    fn a_cloud_is_renamed_from_the_browser() {
+        let mut h = crate::scenario::Harness::new();
+        let dir = std::env::temp_dir().join(format!("solidcraft-cloud-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("scan.xyz");
+        std::fs::write(&file, "0 0 0\n1 0 0\n0 1 0\n").unwrap();
+        h.app.run("pointcloud.insert", json!({ "path": file })).unwrap();
+        let id = h.app.session.doc.point_clouds[0].id;
+        crate::context_menu::start_rename(&mut h.app, crate::context_menu::RenameWhat::PointCloud(id), egui::Pos2::ZERO);
+        crate::context_menu::finish_rename(&mut h.app, Some("Front scan"), true).unwrap();
+        assert_eq!(h.app.session.doc.point_clouds[0].name, "Front scan");
+    }
 
     #[test]
     fn a_cloud_has_a_menu_and_a_card_that_closes() {
@@ -746,5 +957,71 @@ mod tests {
         let [lo, hi] = range(&h);
         assert!(lo == 0.0 && hi > 7.0 && hi < 10.0, "played on from 7: {hi}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn f2_renames_the_picked_clouds_in_browser_order_in_one_step() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.ui.show_browser = true;
+        let file = std::env::temp_dir().join(format!("solidcraft-cloud-f2-{}.xyz", std::process::id()));
+        std::fs::write(&file, "0 0 0\n10 0 0\n").unwrap();
+        for name in ["one", "two", "three", "Scan (2)"] {
+            h.app.run("pointcloud.insert", json!({"path": file.to_string_lossy(), "name": name})).unwrap();
+        }
+        std::fs::remove_file(&file).unwrap();
+        let ids: Vec<_> = h.app.session.doc.point_clouds.iter().map(|c| c.id).collect();
+        h.settle();
+        let names = |h: &crate::scenario::Harness| h.app.session.doc.point_clouds.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+
+        // Picked out of order: numbered in the Browser's, past a name another cloud has.
+        h.app.tree.picked_clouds = vec![ids[2], ids[0], ids[1]];
+        assert!(crate::context_menu::rename_selection(&mut h.app, egui::Pos2::ZERO));
+        h.settle();
+        assert!(h.app.menu.rename.as_ref().is_some_and(|r| r.inline), "the editor is in the row");
+        let mut rename = h.app.menu.rename.take().unwrap();
+        rename.text = "Scan".into();
+        crate::context_menu::commit_rename(&mut h.app, &rename).unwrap();
+        assert_eq!(names(&h), ["Scan", "Scan (3)", "Scan (4)", "Scan (2)"]);
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(names(&h), ["one", "two", "three", "Scan (2)"]);
+
+        // One cloud.
+        h.app.tree.picked_clouds = vec![ids[1]];
+        assert!(crate::context_menu::rename_selection(&mut h.app, egui::Pos2::ZERO));
+        assert_eq!(h.app.menu.rename.as_ref().map(|r| r.what.clone()), Some(crate::context_menu::RenameWhat::PointCloud(ids[1])));
+    }
+
+    #[test]
+    fn v_hides_and_shows_the_picked_clouds_with_the_rest_in_one_step() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        let file = std::env::temp_dir().join(format!("solidcraft-cloud-v-{}.xyz", std::process::id()));
+        std::fs::write(&file, "0 0 0\n10 0 0\n").unwrap();
+        for name in ["one", "two", "three"] {
+            h.app.run("pointcloud.insert", json!({"path": file.to_string_lossy(), "name": name})).unwrap();
+        }
+        std::fs::remove_file(&file).unwrap();
+        h.app.run("solid.box", json!({"length": 4, "width": 4, "height": 4})).unwrap();
+        let ids: Vec<_> = h.app.session.doc.point_clouds.iter().map(|c| c.id).collect();
+        let body = h.app.session.world_state().unwrap().bodies[0].name.clone();
+        let shown = |h: &crate::scenario::Harness| {
+            let clouds: Vec<bool> = h.app.session.doc.point_clouds.iter().map(|c| c.visible).collect();
+            (clouds, !h.app.session.visibility.hidden_bodies.contains(&body))
+        };
+        h.app.tree.picked_clouds = vec![ids[0], ids[1]];
+        crate::keymap::press(&mut h.app, "V", false);
+        assert_eq!(shown(&h), (vec![false, false, true], true));
+        crate::context_menu::toggle_visibility(&mut h.app);
+        assert_eq!(shown(&h), (vec![true, true, true], true));
+
+        h.app.run("select.set", json!({"items": [{"type": "body", "name": body}]})).unwrap();
+        h.app.tree.picked_clouds = vec![ids[0], ids[1]];
+        let depth = h.app.session.undo.len();
+        crate::context_menu::toggle_visibility(&mut h.app);
+        assert_eq!(shown(&h), (vec![false, false, true], false));
+        assert_eq!(h.app.session.undo.len(), depth + 1);
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(shown(&h), (vec![true, true, true], true));
     }
 }

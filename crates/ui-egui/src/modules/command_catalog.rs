@@ -96,7 +96,7 @@ impl CatalogCommand {
     }
 
     pub(super) fn matching<'a>(app: &'a SolveApp, include: impl Fn(&CommandSpec) -> bool + 'a) -> impl Iterator<Item = Self> + 'a {
-        solidcraft_engine::command_specs().into_iter().filter(move |spec| include(spec)).map(|spec| Self::new(app, spec))
+        crate::workspace_keys::specs(app).into_iter().filter(move |spec| include(spec)).map(|spec| Self::new(app, spec))
     }
 
     pub(super) fn action(&self, app: &SolveApp, overlay: &StateOverlay, compact: bool) -> Action {

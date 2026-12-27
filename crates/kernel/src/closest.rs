@@ -17,3 +17,24 @@ pub fn point_closest(p: Vec3, b: &Body, to: Members) -> Result<Option<BodyDistan
         Which::Solidcore => solidcraft_kernel_solidcore::point_closest(p, b, to),
     }
 }
+
+/// [`point_closest`] of every one of `points` against the faces `faces` of `b`, in order, in
+/// batches on several threads. `None` for a point whose solve fails, and for a mesh body.
+///
+/// # Errors
+/// The kernel's refusal of the body, the faces or a batch.
+pub fn points_closest(points: &[Vec3], b: &Body, faces: &[usize]) -> Result<Vec<Option<BodyDistance>>> {
+    match which(OpKind::Query) {
+        Which::Solidcore => solidcraft_kernel_solidcore::points_closest(points, b, faces),
+    }
+}
+
+/// Where each of `points` is from the body `b`, with the face and outward normal of one on it.
+///
+/// # Errors
+/// The kernel's refusal of the body or a batch.
+pub fn points_classify(points: &[Vec3], b: &Body) -> Result<Vec<solidcraft_kernel_api::points::ClassifiedPoint>> {
+    match which(OpKind::Query) {
+        Which::Solidcore => solidcraft_kernel_solidcore::points_classify(points, b),
+    }
+}

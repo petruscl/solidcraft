@@ -691,6 +691,7 @@ pub(crate) fn select_found(app: &mut SolveApp) {
         }
     }
     app.tree.picked_components.clear();
+    app.tree.picked_clouds.clear();
     let _ = if items.is_empty() { app.run("select.clear", json!({})) } else { app.run("select.set", json!({ "items": items })) };
     app.tree.picked_canvases = canvases;
     app.tree.picked_joints = joints;

@@ -152,7 +152,7 @@ pub use blends::{
 #[cfg(feature = "solidcore")]
 mod closest;
 #[cfg(feature = "solidcore")]
-pub use closest::point_closest;
+pub use closest::{point_closest, points_classify, points_closest};
 pub mod continuity;
 pub mod curves;
 pub mod datum;

@@ -534,6 +534,72 @@ settings, such as one that only fills a [docked panel](#docked-panels), can skip
 - A form the plugin asks for with `forms.open`, and a script's `ui.start`, still open the dialog.
   Scripts and agents that run the entry directly are unaffected.
 
+### Remembered values and pressed buttons
+
+A command entry whose root `input_schema` says `"x-solidcraft-remember": true` opens its dialog with the values of its last run, kept in the app's preferences. **Restore defaults** puts the schema's values back. Picks are never remembered.
+
+A plugin workspace's ribbon shows a button pressed, and its menu row checked, while the entry's mode is on: a pick, drag or area entry from the click that starts its mode until the mode ends. An entry that switches a setting says `"x-solidcraft-checked-storage": "<key>"` in its root `input_schema`, naming a key of the plugin's own user storage: its button is pressed while that value is `true` (or the text `"true"`). The app reads the stored value, so the button is right after a restart, in any design and after a run from the agent or the CLI. Older builds ignore the annotation.
+
+### A temporary mode
+
+A command entry whose root `input_schema` says `"x-solidcraft-mode": {"groups": [{"name": "Point Pairs", "entries": ["pick-points", "apply-points"]}], "start": "pick-points"}` enters a mode from its button in one of the plugin's workspaces. The mode's ribbon takes the place of the workspace's: the listed groups, then the app's own **Show Browser**, **Show Orbit Gizmo**, **Finish** and **Cancel**. `start` (optional) is pressed as the mode opens. The Browser and the orbit gizmo are off the screen until asked for. Finish keeps what was done; Cancel and Esc also put the point clouds back where they were on entry (`pointcloud.restore`), leaving other edits and the undo history as they are. Leaving the workspace, switching design tabs, closing the design, or disabling or replacing the plugin ends the mode, keeping what was done. Nothing about the mode is written to the preferences. 1 to 8 groups of 1 to 16 entries, each listed once; an entry of a mode cannot enter a mode itself. Older builds ignore the annotation.
+
+With cloud points selected, each Esc takes one step: the outline being drawn is dropped, then the selected points are cleared (as `pointcloud.select` with `clear` does) while the tool or mode stays on, and only then does Esc end the tool or cancel the mode. A dialog, menu, text field or running command has the key first.
+
+### Choosing point clouds
+
+An array property annotated `"x-solidcraft-point-clouds": true` is drawn as a list of the design's point clouds by their Browser names, hidden ones marked, and sends the chosen clouds' ids; `maxItems: 1` takes one. It starts with the clouds picked in the Browser, or the only cloud of the design; otherwise it starts empty and Run waits. A caller other than the window may send names or ids, and the handler resolves them. Older builds do not draw the form.
+
+### A button that opens an app dialog
+
+`"x-solidcraft-host-command": "pointcloud.export"` makes an entry's button open the app's own dialog for that command; the plugin's code is not run and it needs no permission for it, since the user answers the dialog. Allowed: `pointcloud.export` and `pointcloud.merge`, which lists the clouds picked in the Browser to be confirmed or corrected, and merges nothing when fewer than two are picked. Older builds ignore the annotation and run the entry.
+
+### Picking point-cloud points in the viewport
+
+A command entry whose root `input_schema` says `"x-solidcraft-cloud-pick": true` takes viewport
+clicks on point-cloud points. Its button starts a pick mode; pressing it again, Esc, switching the
+design tab or starting a tool ends it. While the mode lasts, each primary click on a shown cloud
+point runs the entry with:
+
+```json
+{"pick": {"cloud": 2, "point_index": 41, "point": [1.0, 0.0, 3.0],
+          "screen": [412.0, 230.5], "view": [1200.0, 800.0]}}
+```
+
+`point` is the point's world position in mm. `screen` and `view` are the click and the view size in
+logical pixels from the view's top left. A click on no cloud point runs nothing. While the mode
+lasts clicks select nothing else, and the clicked point lights up. A string `status` in the entry's
+result is shown in the status bar, as it is for any successful edit run from a button or a dialog. A plugin gets no click outside a mode the user started. The
+entry is run by `plugin.run` like any other, so the input schema must accept `pick`; the values are
+not proof that a person clicked. The entry needs a button and takes no dialog hook.
+
+A pick entry's result may also carry `pairs`, a list of up to 20 `{"label", "text", "worst"?}` shown along the divider of the split, the one with `"worst": true` highlighted (a click on one runs the entry with `{"remove_pair": index}`), and `preview`, `{"cloud": id, "matrix": [12 numbers, row-major 3x4]}` or `null`: that cloud is drawn at that placement in the other half, without moving it in the design. Each half is named after its cloud. While the mode lasts, the two shown clouds are drawn in a color each (blue for the left half's, orange for the right half's), in both halves and in the preview, and their stored colors are not changed. A point picking mode also takes the Browser and the orbit gizmo off the screen, with a button for each over the left half to bring it back; this is never written to the preferences or the remembered layout, and ending the mode, or leaving the workspace, restores the screen.
+
+### Selecting point-cloud areas in the viewport
+
+A command entry whose root `input_schema` says `"x-solidcraft-cloud-area": "rectangle"`, `"polygon"` or `"freehand"` (or `true`, which takes polygon clicks and freehand drags alike) takes an area drawn over point clouds. Its button starts the mode and ends it, as for picking; the view names the mode and the selected count. Each closed outline runs the entry with:
+
+```json
+{"area": {"clouds": [2], "view": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "polygon": [[0, 0], [0.5, 0], [0.5, 0.5]], "op": "replace"}}
+```
+
+`op` is `add` with Shift held and `subtract` with Ctrl. The entry usually hands these to `pointcloud.select`, which keeps the selection the view highlights until the points change; `pointcloud.apply_selection` then erases, keeps or splits it in one undo step.
+
+### Moving point clouds in the viewport
+
+A command entry whose root `input_schema` says `"x-solidcraft-cloud-drag": true` moves point clouds.
+Its button starts the mode and ends it, as for picking. In it, a left drag that starts on a cloud
+point moves that cloud in the view's plane; with Shift it turns the cloud about the view direction
+through the middle of its box. The view follows the drag, and the release runs the entry with:
+
+```json
+{"drag": {"cloud": 2, "matrix": [1, 0, 0, 12.5, 0, 1, 0, 0, 0, 0, 1, -3]}}
+```
+
+`matrix` is the cloud's new placement, as `pointcloud.edit` takes it. The host changes nothing
+itself: the entry applies the placement, or refuses it and the cloud goes back. `pointcloud.sample`
+gives an entry world points of a cloud, to refine such a placement.
+
 ### Grouping ribbon buttons
 
 By default, every entry has its own button in the Model tab's **Plugins** group, including a
@@ -1317,6 +1383,8 @@ key is the argument the plugin receives. The design follows the
   fills two fields. Clicking a field makes it the one that picks; its clear button, its list of
   picks and the hover highlight work as in the native tools. One tool picks at a time: while a
   native tool is open, clicking a plugin field says to finish or cancel it first (a sketch tool too).
+- **What is marked.** While the form is open, what its fields hold is lit as a native command's picks are and outlined over the model and whatever is drawn on it, whether or not the field has the viewport. A body whose faces are picked too is only outlined, so that the faces stand out. The list row under the pointer is stronger. The design's selection, appearance and undo history are not touched.
+- **Refusals.** A handler's `invalid-input` or `unsupported` is shown in the form as its reason alone; any other error says that the plugin did not run.
   Escape and Cancel close the dialog and stop the picking.
 - **References stay true.** In ordinary plugin forms, picks belong to the design they were made on.
   Any change to the design while the dialog is open (an edit, an undo) clears them and the dialog says so; turning

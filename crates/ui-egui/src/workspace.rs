@@ -1383,6 +1383,120 @@ mod tests {
         assert!(crate::plugin_workspaces::active_id(&h.app).is_none());
     }
 
+    /// The workspace's layout as it was remembered before the manifest listed the
+    /// Assistant: only the Browser.
+    fn remembered_without_the_assistant() -> (crate::scenario::Harness, crate::plugins::Plugin) {
+        let mut h = crate::scenario::Harness::new();
+        let old = workspace_plugin();
+        crate::plugin_workspaces::discovered(&mut h.app, std::slice::from_ref(&old));
+        enter(&mut h.app, "plugin:manufacture/cam").unwrap();
+        enter(&mut h.app, "design").unwrap();
+        let mut new = old;
+        new.declarations.workspaces[0].builtin_panels = vec!["browser".into(), "assistant".into()];
+        crate::plugin_workspaces::discovered(&mut h.app, std::slice::from_ref(&new));
+        (h, new)
+    }
+
+    fn remembers_assistant(app: &crate::SolveApp) -> bool {
+        app.panel_runtime.as_ref().is_some_and(|runtime| runtime.runtime().layout().layout().instances.iter().any(|panel| panel.id.0 == "assistant"))
+    }
+
+    fn assistant_shown(app: &crate::SolveApp) -> bool {
+        app.agent_chat.open
+            && app.panel_runtime.as_ref().is_some_and(|runtime| {
+                let layout = runtime.runtime().layout().layout();
+                layout.instances.iter().any(|panel| panel.id.0 == "assistant" && panel.requested_open && layout.containing(&panel.id).is_ok())
+            })
+    }
+
+    #[test]
+    fn a_layout_remembered_without_the_assistant_gains_it_and_the_toggle_shows_it() {
+        let (mut h, _) = remembered_without_the_assistant();
+        h.app.agent_chat.open = false;
+        enter(&mut h.app, "plugin:manufacture/cam").unwrap();
+        assert!(remembers_assistant(&h.app) && !assistant_shown(&h.app));
+        crate::agent_chat::toggle(&mut h.app);
+        h.frames(3);
+        assert!(assistant_shown(&h.app));
+        crate::agent_chat::toggle(&mut h.app);
+        h.frames(3);
+        assert!(!assistant_shown(&h.app));
+    }
+
+    #[test]
+    fn a_layout_saved_without_the_assistant_and_restored_gains_it_on_entering() {
+        let mut h = crate::scenario::Harness::new();
+        let old = workspace_plugin();
+        crate::plugin_workspaces::discovered(&mut h.app, std::slice::from_ref(&old));
+        enter(&mut h.app, "plugin:manufacture/cam").unwrap();
+        h.frames(2);
+        enter(&mut h.app, "design").unwrap();
+        h.frames(2);
+        let saved = h.app.try_prefs().unwrap();
+        assert!(serde_json::from_str::<serde_json::Value>(&saved).unwrap().get("panel_layout").is_some(), "{saved}");
+
+        // The next start, with the manifest now listing the Assistant.
+        let mut h = crate::scenario::Harness::new();
+        h.app.load_prefs(&saved);
+        let mut new = old;
+        new.declarations.workspaces[0].builtin_panels = vec!["browser".into(), "assistant".into()];
+        crate::plugin_workspaces::discovered(&mut h.app, std::slice::from_ref(&new));
+        enter(&mut h.app, "plugin:manufacture/cam").unwrap();
+        h.frames(2);
+        assert!(remembers_assistant(&h.app));
+        h.app.agent_chat.open = false;
+        crate::agent_chat::toggle(&mut h.app);
+        h.frames(3);
+        assert!(assistant_shown(&h.app));
+    }
+
+    #[test]
+    fn a_missing_assistant_instance_is_opened_by_the_toggle_itself() {
+        let (mut h, _) = remembered_without_the_assistant();
+        h.app.agent_chat.open = false;
+        enter(&mut h.app, "plugin:manufacture/cam").unwrap();
+        crate::panel_runtime::remove_panels(&mut h.app, &["assistant"]).unwrap();
+        crate::agent_chat::toggle(&mut h.app);
+        h.frames(3);
+        assert!(assistant_shown(&h.app));
+    }
+
+    #[test]
+    fn gaining_the_assistant_keeps_the_size_the_user_gave_the_browser() {
+        use solidcraft_engine::panels::*;
+        let mut h = crate::scenario::Harness::new();
+        let mut plugin = workspace_plugin();
+        crate::plugin_workspaces::discovered(&mut h.app, std::slice::from_ref(&plugin));
+        enter(&mut h.app, "plugin:manufacture/cam").unwrap();
+        let layout = h.app.panel_runtime.as_ref().unwrap().runtime().layout().layout();
+        let browser = layout.instances.iter().find(|panel| panel.id.0 == "browser").unwrap().id.clone();
+        let column = layout.containing(&browser).unwrap().column.clone().unwrap();
+        let width = layout.column(&column).unwrap().width + 60.0;
+        h.app
+            .dispatch_panel_layout(LayoutAction::Apply {
+                expected_revision: None,
+                mutations: vec![Mutation::SetColumnWidth { column: column.clone(), width }],
+            })
+            .unwrap();
+        enter(&mut h.app, "design").unwrap();
+        plugin.declarations.workspaces[0].builtin_panels.push("assistant".into());
+        crate::plugin_workspaces::discovered(&mut h.app, std::slice::from_ref(&plugin));
+        enter(&mut h.app, "plugin:manufacture/cam").unwrap();
+        let layout = h.app.panel_runtime.as_ref().unwrap().runtime().layout().layout();
+        assert!(layout.instances.iter().any(|panel| panel.id.0 == "assistant"));
+        assert_eq!(layout.column(&column).unwrap().width, width);
+    }
+
+    #[test]
+    fn a_workspace_that_does_not_list_the_assistant_never_shows_it() {
+        let mut h = crate::scenario::Harness::new();
+        crate::plugin_workspaces::discovered(&mut h.app, &[workspace_plugin()]);
+        enter(&mut h.app, "plugin:manufacture/cam").unwrap();
+        crate::agent_chat::toggle(&mut h.app);
+        h.frames(3);
+        assert!(!assistant_shown(&h.app));
+    }
+
     fn plugin_workspace_enabled(app: &crate::SolveApp, id: &str) -> bool {
         crate::plugin_workspaces::switcher_items(app)
             .iter()

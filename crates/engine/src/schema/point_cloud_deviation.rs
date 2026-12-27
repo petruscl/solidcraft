@@ -180,3 +180,73 @@ pub struct PointCloudDeviationResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
 }
+
+/// Color a cloud by its signed distance to a body: green within the limits, red for excess
+/// material, blue for lacking material. The distances are kept on the points as the properties
+/// `deviation` (mm) and `deviation_state` (-1 lacking, 0 within, 1 excess, 2 not measured).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudColorDeviationParams {
+    /// The point cloud, by id or name.
+    pub cloud: IdOrName,
+    /// The body to measure against, by name: a closed body with exact faces.
+    pub body: String,
+    /// The most excess material still within tolerance, in mm (default 0.1).
+    #[serde(default)]
+    pub excess: Option<f64>,
+    /// The most lacking material still within tolerance, in mm (default 0.1).
+    #[serde(default)]
+    pub lack: Option<f64>,
+    /// Which points are shown: all (default), within or outside. None is deleted.
+    #[serde(default)]
+    pub show: Option<String>,
+    /// tri_state (default): three flat colors. rainbow: a gradual scale with green at zero.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// The color within tolerance, `#rrggbb` (tri_state).
+    #[serde(default)]
+    pub within_color: Option<String>,
+    /// The color of excess material, `#rrggbb` (tri_state).
+    #[serde(default)]
+    pub excess_color: Option<String>,
+    /// The color of lacking material, `#rrggbb` (tri_state).
+    #[serde(default)]
+    pub lacking_color: Option<String>,
+    /// The color of a point that could not be measured, `#rrggbb`.
+    #[serde(default)]
+    pub not_measured_color: Option<String>,
+    /// The rainbow's lower end, mm (positive; default three times `lack`).
+    #[serde(default)]
+    pub range_minus: Option<f64>,
+    /// The rainbow's upper end, mm (default three times `excess`).
+    #[serde(default)]
+    pub range_plus: Option<f64>,
+    /// The number of bands of the rainbow: 0 (default) is continuous, else odd from 3 to 31.
+    #[serde(default)]
+    pub bands: Option<u32>,
+}
+
+/// What `pointcloud.color_deviation` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudColorDeviationResult {
+    /// Points within the limits.
+    pub within: usize,
+    /// Points of excess material.
+    pub excess: usize,
+    /// Points of lacking material.
+    pub lacking: usize,
+    /// Points that could not be measured.
+    pub not_measured: usize,
+    /// The farthest measured distance (mm).
+    pub max_abs_mm: f64,
+    /// The excess and lacking tolerances used (mm).
+    pub excess_tolerance_mm: f64,
+    pub lack_tolerance_mm: f64,
+    /// tri_state or rainbow.
+    pub mode: String,
+    /// The distances of an earlier call were still valid and were not measured again.
+    pub reused_distances: bool,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}

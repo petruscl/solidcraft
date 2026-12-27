@@ -83,7 +83,9 @@ pub(super) fn describe_field(
             });
             let range = min.unwrap_or(f64::NEG_INFINITY)..=max.unwrap_or(f64::INFINITY);
             let suffix = unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
-            let control = if is_length(field) {
+            let control = if field.layout.slider && min.is_some() && max.is_some() {
+                Numeric::Continuous(&label, value, range)
+            } else if is_length(field) {
                 // A length in millimetres is shown and typed as the built-in lengths are: in the
                 // design's units, taking arithmetic and explicit units ("1/4 in"). The plugin
                 // still gets millimetres.
@@ -92,6 +94,10 @@ pub(super) fn describe_field(
                 Numeric::Number(&label, value, range, speed, &suffix)
             };
             show(host, &target, field, Row::numeric(&id, control));
+            // A slider moves freely: keep it on the schema's steps.
+            if let Some(step) = step.filter(|_| field.layout.slider) {
+                *value = (*value / step).round() * step;
+            }
             before != *value
         }
         (Kind::Integer { min, max, unit }, Input::Integer(value)) => {

@@ -1736,11 +1736,15 @@ impl SolveApp {
             && let Some((command, params)) = executed(&req.params)
             && command.eq_ignore_ascii_case("plugin.run")
         {
-            if job_busy {
+            if job_busy || crate::plugin_rebuild_wait::holds(self, &req) {
                 match target {
                     JobTarget::App => self.control_held.push_back(req),
                     JobTarget::Chat => self.chat_jobs.held.push_back(req),
                 }
+                return None;
+            }
+            if let Err(error) = crate::plugin_rebuild_wait::check(self, req.serial) {
+                let _ = req.reply.send(json!({"ok":false,"error":error}));
                 return None;
             }
             let scope = match crate::control::request_scope_for_control(&self.session, &req) {

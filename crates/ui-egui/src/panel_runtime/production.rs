@@ -189,7 +189,7 @@ impl Product {
         }
         let render = crate::render_workspace::active(app);
         match self {
-            Self::Browser => !render && !crate::render_ui::focused(app),
+            Self::Browser => !render && !crate::render_ui::focused(app) && !crate::plugin_cloud_pick::hides_browser(app),
             Self::History => !render && !crate::drawing_workspace::active(app) && !app.preferences.history_in_browser,
             Self::Timeline2d => false,
             Self::Assistant => crate::agent_chat::shown(app) && !app.preferences.agent_chat_popped,
@@ -1316,6 +1316,76 @@ fn sync_sketch_options(app: &mut crate::SolveApp) -> PanelResult<()> {
         Err(reason) if reason.rule == Rule::NoSpace => Ok(()),
         Err(reason) => Err(reason),
     }
+}
+
+/// Puts the application panel `id` in the current layout when it has no instance there, as one
+/// remembered without it (a plugin's manifest listed it later) has none: at the panel's default
+/// place, closed unless `open`. Unknown ids are left alone.
+pub(crate) fn add_missing_panel(app: &mut crate::SolveApp, id: &str, open: bool) -> PanelResult<()> {
+    let instance = InstanceId::new(id)?;
+    // The layout read below must be the one the change is made to.
+    refresh_production(app)?;
+    let (Ok(product), Some(integration)) = (Product::from_instance(&instance), app.panel_runtime.as_ref()) else { return Ok(()) };
+    let kind = PanelKind::new(product.kind())?;
+    let layout = integration.runtime().layout().layout();
+    if layout.instances.iter().any(|panel| panel.id == instance || panel.kind == kind) {
+        return Ok(());
+    }
+    let spec = integration.runtime().layout().registry().get(&kind)?;
+    let section = next_section_id_with_reservations(layout, &integration.preference_identity_reservations()?)?;
+    let location = SectionLocation::Dock { zone: spec.default_zone };
+    // The Assistant sits at the window's outer edge.
+    let index = if product == Product::Assistant { 0 } else { layout.sections.len() };
+    let size = spec.default_size;
+    let revision = integration.runtime().layout().inspect().revision;
+    let action = if open {
+        let destination = Destination::NewSection { section, index, location, size };
+        LayoutAction::Apply { expected_revision: Some(revision), mutations: vec![Mutation::Open { kind, instance, destination: Some(destination) }] }
+    } else {
+        // Added closed by replacing the layout: opening it would need the panel to be on offer,
+        // which a closed one is not.
+        let mut with_panel = layout.clone();
+        with_panel.instances.push(PanelInstance {
+            id: instance,
+            kind,
+            requested_open: false,
+            memory: PlacementMemory {
+                section,
+                location,
+                section_index: index,
+                tab_index: 0,
+                size,
+                collapsed: false,
+                column: None,
+                column_index: 0,
+                column_width: None,
+                weight: 1.0,
+                preferred_extent: None,
+                extent_priority: 0,
+            },
+        });
+        LayoutAction::Replace { expected_revision: Some(revision), layout: with_panel }
+    };
+    app.dispatch_panel_layout(action).map(|_| ())
+}
+
+/// Takes out of the current layout the application panels of `ids` it holds.
+pub(crate) fn remove_panels(app: &mut crate::SolveApp, ids: &[&str]) -> PanelResult<()> {
+    let Some(integration) = app.panel_runtime.as_ref() else { return Ok(()) };
+    let mut mutations = Vec::new();
+    for panel in &integration.runtime().layout().layout().instances {
+        if ids.contains(&panel.id.0.as_str()) {
+            if panel.requested_open {
+                mutations.push(Mutation::Close { instance: panel.id.clone() });
+            }
+            mutations.push(Mutation::Destroy { instance: panel.id.clone() });
+        }
+    }
+    if mutations.is_empty() {
+        return Ok(());
+    }
+    let revision = integration.runtime().layout().inspect().revision;
+    app.dispatch_panel_layout(LayoutAction::Apply { expected_revision: Some(revision), mutations }).map(|_| ())
 }
 
 /// A panel the window's size can hide: its instance id, icon and title, and whether it waits for

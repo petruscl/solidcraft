@@ -8571,6 +8571,35 @@ fn user_storage_host(root: &Path, id: &str) -> SolidCraftHost {
 }
 
 #[test]
+fn a_stored_flag_is_on_only_for_true_in_the_plugins_own_storage() {
+    let root = std::env::temp_dir().join(format!("solidcraft-stored-flag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut host = user_storage_host(&root, "gears");
+    assert!(!stored_flag(&host.session, "gears", "on"), "nothing stored yet");
+    host.begin_transaction().unwrap();
+    for (key, value) in [("on", json!(true)), ("text", json!("true")), ("off", json!("false")), ("number", json!(1))] {
+        host.user_storage_set(key, &value).unwrap();
+    }
+    host.commit_transaction().unwrap();
+    host.publish_committed().unwrap();
+    assert!(stored_flag(&host.session, "gears", "on") && stored_flag(&host.session, "gears", "text"));
+    for key in ["off", "number", "missing"] {
+        assert!(!stored_flag(&host.session, "gears", key), "{key}");
+    }
+    assert!(!stored_flag(&host.session, "other", "on"), "another plugin's storage");
+    // A later save and a removed record are seen, though the answer was kept.
+    host.begin_transaction().unwrap();
+    host.user_storage_set("on", &json!(false)).unwrap();
+    host.commit_transaction().unwrap();
+    host.publish_committed().unwrap();
+    assert!(!stored_flag(&host.session, "gears", "on"));
+    assert!(stored_flag(&host.session, "gears", "text"));
+    std::fs::remove_file(root.join("plugin-user-data/gears.json")).unwrap();
+    assert!(!stored_flag(&host.session, "gears", "text"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn user_storage_persists_across_sessions_and_designs_and_is_private_and_undo_free() {
     let root = std::env::temp_dir().join(format!("solidcraft-user-storage-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

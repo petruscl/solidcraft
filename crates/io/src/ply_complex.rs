@@ -201,7 +201,7 @@ pub(crate) fn read_ply_cloud(bytes: &[u8], max_points: usize) -> Result<PlyCloud
             names.push(n);
         }
     }
-    out.complex = Complex { segments: Indices(segments.into()), triangles: Indices(triangles.into()), columns, names };
+    out.complex = Complex { segments: Indices(segments.into()), triangles: Indices(triangles.into()), columns, names, deviation: None };
     Ok(out)
 }
 

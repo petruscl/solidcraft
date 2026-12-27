@@ -6450,6 +6450,7 @@ mod tests {
                 triangles: Indices(vec![0, 1, 2].into()),
                 columns: vec![Column { name: "nz".into(), on: On::Point, integer: false, values: Floats(vec![1.0, 1.0, 1.0].into()) }],
                 names: Vec::new(),
+                deviation: None,
             },
             color_property: None,
             filters: Vec::new(),
@@ -6900,6 +6901,7 @@ mod tests {
             triangles: Indices(vec![0, 1, 2].into()),
             columns: vec![Column { values: Floats(vec![1.0, 2.0, 3.0].into()), ..column.clone() }],
             names: Vec::new(),
+            deviation: None,
         };
         let valid = encode_complex(&saved).unwrap().unwrap();
         let read = |bytes: &[u8], columns: usize| {

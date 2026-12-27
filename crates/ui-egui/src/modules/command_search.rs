@@ -429,7 +429,7 @@ fn typed_key(query: &str, command: &str) -> String {
 /// identity is fixed by the path even when that result is absent from the first tree.
 pub(crate) fn result_command(path: &str) -> Option<&'static solidcraft_engine::CommandSpec> {
     let key = path.strip_prefix("search/results/")?.strip_suffix("/run")?;
-    solidcraft_engine::find_command(key)
+    crate::workspace_keys::find(key)
 }
 
 /// Recover a typed result's exact parameters from the current buffer or a query in

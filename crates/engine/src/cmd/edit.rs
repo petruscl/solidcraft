@@ -67,6 +67,39 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&PALETTE_CONTRACT)
         .output(crate::schema::output_schema_for::<crate::schema::edit::PaletteResult>)
         .params("Open command search in the app. Headless calls are refused without changing the design"),
+    CommandSpec::new("ui.workspace_selector", "Switch Workspace", crate::checked!("ui.workspace_selector", workspace_switch))
+        .any_part()
+        .icon("ws_design")
+        .key("Ctrl+Alt+K")
+        .noundo()
+        .doc_only()
+        .contract(&WORKSPACE_SWITCH_CONTRACT)
+        .output(crate::schema::output_schema_for::<crate::schema::edit::WorkspaceSwitchResult>)
+        .params("Open the workspace selector in the app, the current workspace highlighted: Up and Down choose, Enter switches, Esc closes. Headless calls are refused without changing the design"),
+    CommandSpec::new("ui.workspace.design", "Workspace: Design", crate::checked!("ui.workspace.design", workspace_switch))
+        .any_part()
+        .icon("ws_design")
+        .noundo()
+        .doc_only()
+        .contract(&WORKSPACE_SWITCH_CONTRACT)
+        .output(crate::schema::output_schema_for::<crate::schema::edit::WorkspaceSwitchResult>)
+        .params("Switch the app to the Design workspace. Headless calls are refused without changing the design"),
+    CommandSpec::new("ui.workspace.drawing", "Workspace: Drawing", crate::checked!("ui.workspace.drawing", workspace_switch))
+        .any_part()
+        .icon("ws_drawing")
+        .noundo()
+        .doc_only()
+        .contract(&WORKSPACE_SWITCH_CONTRACT)
+        .output(crate::schema::output_schema_for::<crate::schema::edit::WorkspaceSwitchResult>)
+        .params("Switch the app to the Drawing workspace. Headless calls are refused without changing the design"),
+    CommandSpec::new("ui.workspace.render", "Workspace: Render", crate::checked!("ui.workspace.render", workspace_switch))
+        .any_part()
+        .icon("ws_render")
+        .noundo()
+        .doc_only()
+        .contract(&WORKSPACE_SWITCH_CONTRACT)
+        .output(crate::schema::output_schema_for::<crate::schema::edit::WorkspaceSwitchResult>)
+        .params("Switch the app to the Render workspace. Headless calls are refused without changing the design"),
     CommandSpec::new("ui.toggle_visibility", "Show/Hide Selection", crate::checked!("ui.toggle_visibility", toggle_visibility))
         .icon("eye")
         .key("V")
@@ -501,6 +534,14 @@ const PALETTE_CONTRACT: crate::schema::TypedContract<crate::schema::edit::Palett
 /// in Preferences › Shortcuts like any other command's.
 fn palette(_s: &mut Session, _p: &Value) -> Result<Value> {
     Err(EngineError::Other("ui.palette opens command search in the app; there is no search box in a headless session".into()))
+}
+
+const WORKSPACE_SWITCH_CONTRACT: crate::schema::TypedContract<crate::schema::edit::WorkspaceSwitchParams> = crate::schema::TypedContract::new();
+
+/// Switching workspace is the app's: it happens in `SolveApp::start`, and each command's key can
+/// be set in Preferences › Shortcuts.
+fn workspace_switch(_s: &mut Session, _p: &Value) -> Result<Value> {
+    Err(EngineError::Other("workspaces are the app's; a headless session has none".into()))
 }
 
 const TOGGLE_VISIBILITY_CONTRACT: crate::schema::TypedContract<crate::schema::edit::ToggleVisibilityParams> = crate::schema::TypedContract::new();

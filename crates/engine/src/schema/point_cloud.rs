@@ -158,12 +158,35 @@ pub struct PointCloudEditParams {
     pub filters: Option<Option<CloudFilters>>,
 }
 
+/// What `pointcloud.restore` takes.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudRestoreParams {
+    /// The checkpoint that has the placements to go back to.
+    pub checkpoint: u64,
+}
+
+/// What `pointcloud.restore` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudRestoreResult {
+    /// The clouds that were put back, by name.
+    pub restored: Vec<String>,
+    /// The clouds that moved and are gone since, so cannot be put back.
+    pub unrestored: Vec<String>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
 /// What `pointcloud.edit` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PointCloudEditResult {
     /// The cloud that was edited, by id.
     #[schemars(with = "u64")]
     pub cloud: ObjectId,
+    /// The cloud moved, so its colors by deviation were removed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deviation_removed: bool,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
@@ -413,6 +436,171 @@ pub struct PointCloudDeleteResult {
 #[schemars(deny_unknown_fields)]
 pub struct PointCloudListParams {}
 
+/// Parameters of `pointcloud.trim`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudTrimParams {
+    /// The cloud: its id or name.
+    pub cloud: IdOrName,
+    /// Row-major 4x4 view-projection, design mm to normalized device coordinates.
+    pub view: [f64; 16],
+    /// The outline's corners in normalized device coordinates, 3 to 2000.
+    pub polygon: Vec<[f64; 2]>,
+    /// Keep what is inside the outline instead of erasing it.
+    pub keep: Option<bool>,
+    /// The points inside move to a new cloud of this name instead of being erased.
+    pub into: Option<String>,
+}
+
+/// Parameters of `pointcloud.select`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudSelectParams {
+    /// Empty the selection.
+    pub clear: Option<bool>,
+    /// Row-major 4x4 view-projection, design mm to normalized device coordinates.
+    pub view: Option<[f64; 16]>,
+    /// The outline's corners in normalized device coordinates, 3 to 2000.
+    pub polygon: Option<Vec<[f64; 2]>>,
+    /// Two opposite corners of a box in the design (mm), instead of an outline.
+    #[serde(rename = "box")]
+    pub area_box: Option<[[f64; 3]; 2]>,
+    /// The clouds to pick from, by id or name. Default: every shown one.
+    pub clouds: Option<Vec<IdOrName>>,
+    /// replace, add or subtract. Default: replace.
+    pub op: Option<String>,
+    /// Only the points of the front surface in `view`.
+    pub visible_only: Option<bool>,
+}
+
+/// The points selected in one cloud.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudSelected {
+    /// The cloud's id.
+    #[schemars(with = "u64")]
+    pub cloud: ObjectId,
+    pub selected: usize,
+}
+
+/// What `pointcloud.select` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudSelectResult {
+    /// Points selected in all.
+    pub selected: usize,
+    pub clouds: Vec<PointCloudSelected>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Parameters of `pointcloud.apply_selection`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudApplySelectionParams {
+    /// erase, keep or split.
+    pub action: String,
+}
+
+/// What `pointcloud.apply_selection` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudApplySelectionResult {
+    /// Points that were selected.
+    pub points: usize,
+    /// The clouds a split made.
+    #[schemars(with = "Vec<u64>")]
+    pub new_clouds: Vec<ObjectId>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Parameters of `pointcloud.denoise`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudDenoiseParams {
+    /// The cloud: its id or name.
+    pub cloud: IdOrName,
+    /// How many nearest points each is judged by, 4 to 64. Default: 16.
+    pub neighbors: Option<u64>,
+    /// Standard deviations over the mean distance that make a point noise, 0.5 to 10. Default: 2.
+    pub sigma: Option<f64>,
+}
+
+/// What `pointcloud.trim` and `pointcloud.denoise` return.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudTrimResult {
+    /// The cloud's id.
+    #[schemars(with = "u64")]
+    pub cloud: ObjectId,
+    /// Points erased.
+    pub removed: usize,
+    /// Points left.
+    pub points: usize,
+    /// The cloud `into` made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<u64>")]
+    pub new_cloud: Option<ObjectId>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Parameters of `pointcloud.merge`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudMergeParams {
+    /// Two or more clouds, by id or name.
+    pub clouds: Vec<IdOrName>,
+    /// The new cloud's name. Default: Merged.
+    pub name: Option<String>,
+    /// Keep the merged clouds in the design, hidden. Default: true. False removes them.
+    pub keep_originals: Option<bool>,
+}
+
+/// What `pointcloud.merge` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudMergeResult {
+    /// The new cloud's id.
+    #[schemars(with = "u64")]
+    pub cloud: ObjectId,
+    /// Its points.
+    pub points: usize,
+    /// Per-point properties of the sources that the new cloud does not have (colors, normals,
+    /// property names, value names, deviation coloring), empty when nothing was lost. The sources
+    /// keep theirs.
+    pub discarded: Vec<String>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+    /// Whether the merged clouds are still in the design, hidden.
+    pub originals_kept: bool,
+}
+
+/// Parameters of `pointcloud.sample`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudSampleParams {
+    /// The cloud: its id or name.
+    pub cloud: IdOrName,
+    /// The most points returned, 1 to 10000. Default: 5000.
+    pub max: Option<u64>,
+}
+
+/// What `pointcloud.sample` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudSampleResult {
+    /// The cloud's id.
+    #[schemars(with = "u64")]
+    pub cloud: ObjectId,
+    /// How many points the cloud's filters keep.
+    pub kept: usize,
+    /// World points in mm, spread evenly over the kept ones.
+    pub points: Vec<[f64; 3]>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
 /// What `pointcloud.list` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PointCloudListResult {
@@ -504,4 +692,44 @@ pub enum PointCloudFilterKeeps {
     Range { range: [f64; 2] },
     /// Which are one of these whole numbers, for a property with named values.
     Values { values: Vec<i32> },
+}
+
+/// Parameters of `pointcloud.export`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudExportParams {
+    /// The file to write; its extension picks the format: .ply, .e57, .pcd, .xyz, .pts or .asc.
+    pub path: String,
+    /// The clouds to write, by id or name. Default: every visible cloud.
+    pub clouds: Option<Vec<IdOrName>>,
+    /// One file per cloud, named after `path` and the cloud. Default: false, all in one file.
+    pub separate: Option<bool>,
+    /// The file's length unit. Default: mm, and m for E57, which is always in metres.
+    pub units: Option<CloudUnits>,
+    /// Replace files that are already there. Default: false.
+    pub overwrite: Option<bool>,
+    /// Write a PLY file as text (`format ascii`) instead of binary. PLY only. Default: false.
+    pub text: Option<bool>,
+}
+
+/// One file `pointcloud.export` wrote.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudExportedFile {
+    pub path: String,
+    /// The clouds in it, by name.
+    pub clouds: Vec<String>,
+    pub points: usize,
+}
+
+/// What `pointcloud.export` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudExportResult {
+    pub files: Vec<PointCloudExportedFile>,
+    /// The length unit of the files.
+    pub units: String,
+    /// What the clouds have and the files do not, empty when nothing was lost.
+    pub not_stored: Vec<String>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
 }

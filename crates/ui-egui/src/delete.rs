@@ -106,6 +106,14 @@ pub fn delete_selection(app: &mut SolveApp) {
     {
         params["joints"] = json!([id]);
     }
+    // Clouds picked in the Browser are not in the selection: with nothing else picked, Delete means them.
+    if is_empty(&params) {
+        let clouds = crate::browser::picked_point_clouds(app);
+        if !clouds.is_empty() {
+            crate::browser::act_on_point_clouds(app, &clouds, None);
+            return;
+        }
+    }
     request(app, params);
 }
 
@@ -116,6 +124,7 @@ pub fn nothing_to_delete(app: &SolveApp) -> bool {
         && edited_joint(app).is_none()
         && app.viewport.notes.selected.is_none()
         && crate::browser::weld_to_delete(app).is_none()
+        && crate::browser::picked_point_clouds(app).is_empty()
 }
 
 /// The joint the open Edit Joint dialog edits.

@@ -418,6 +418,7 @@ const FILE_COMMANDS: &[&str] = &[
     "parameters.export",
     "parameters.import",
     "parts.insert",
+    "pointcloud.export",
     "pointcloud.insert",
     "pointcloud.reload",
     "render.export",
@@ -534,6 +535,10 @@ fn accept_plugin_session(live: &mut Session, computed: Session) -> Result<()> {
     live.plugin_state.panels.clone_from(&computed.plugin_state.panels);
     if changed_by(live, &computed) {
         return live.accept_computed(computed);
+    }
+    if live.cloud_selection.revision != computed.cloud_selection.revision {
+        live.cloud_selection = computed.cloud_selection;
+        live.refresh_display();
     }
     if live.selection != computed.selection || live.selection_all_bodies != computed.selection_all_bodies {
         live.selection = computed.selection;
@@ -1215,6 +1220,15 @@ impl SolidCraftHost {
             self.view = Some(crate::schema::plugin::PluginView::Camera { camera });
         }
     }
+}
+
+/// Whether the value `key` of the user storage of the plugin `id` is true: what a toggle entry's
+/// button shows ([`craft_plugin::Entry::checked_storage_key`]). Unreadable or absent is off.
+pub fn stored_flag(session: &Session, id: &str, key: &str) -> bool {
+    let Some(settings) = session.plugin_state.user_settings_dir() else { return false };
+    let Ok(data) = user_storage::load_unchanged(&settings, id) else { return false };
+    // A component stores text: "true" says the same as true.
+    matches!(data.get(key), Some(Value::Bool(true))) || data.get(key).and_then(Value::as_str) == Some("true")
 }
 
 /// A storage call's error as the plugin gets it: the host's own (a permission, a limit) as it is,

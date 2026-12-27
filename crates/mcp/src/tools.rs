@@ -3441,6 +3441,7 @@ pub(crate) fn dry_run_refusal(id: &str, params: Option<&Value>) -> Option<String
             | "file.stl_to_step"
             | "file.export"
             | "file.export_step"
+            | "pointcloud.export"
             | "file.export_stl"
             | "file.export_3mf"
             | "file.export_obj"

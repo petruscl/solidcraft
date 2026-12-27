@@ -1149,7 +1149,8 @@ mod tests {
         for studio in Studio::ALL {
             for id in studio.defaults() {
                 // Shipped rings also contain planned actions and Render editors without toolbar destinations.
-                let offered = solidcraft_engine_app::find_command(id).is_none_or(|spec| spec.planned.is_none() && !spec.tab.is_empty());
+                let offered = ACTIONS.iter().any(|(action, ..)| action == id)
+                    || solidcraft_engine_app::find_command(id).is_none_or(|spec| spec.planned.is_none() && !spec.tab.is_empty());
                 assert_eq!(catalog.iter().any(|(i, _)| i == id), offered, "{studio:?}: `{id}` must follow the catalog's toolbar-tool policy");
             }
         }

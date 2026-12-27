@@ -670,7 +670,7 @@ fn ask(tx: &std::sync::mpsc::Sender<crate::ControlRequest>, method: &str, params
 }
 
 /// The block with its boss and hole, driven over the control channel.
-fn agent_harness() -> (Harness, std::sync::mpsc::Sender<crate::ControlRequest>) {
+pub(crate) fn agent_harness() -> (Harness, std::sync::mpsc::Sender<crate::ControlRequest>) {
     let mut h = block_boss_hole();
     h.app.preferences.agent_off_thread = true;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -679,7 +679,7 @@ fn agent_harness() -> (Harness, std::sync::mpsc::Sender<crate::ControlRequest>) 
 }
 
 /// Frames until `reply` lands (a few seconds at most).
-fn reply_to(h: &mut Harness, reply: &std::sync::mpsc::Receiver<serde_json::Value>) -> serde_json::Value {
+pub(crate) fn reply_to(h: &mut Harness, reply: &std::sync::mpsc::Receiver<serde_json::Value>) -> serde_json::Value {
     for _ in 0..500 {
         if let Ok(v) = reply.try_recv() {
             return v;
@@ -966,7 +966,7 @@ fn stopping_an_agent_command_applies_nothing_and_goes_on() {
 
 /// A control request for the app, where its reply lands, and its ticket (what its connection
 /// cancels with `control.cancel`).
-fn ask_ticket(
+pub(crate) fn ask_ticket(
     tx: &std::sync::mpsc::Sender<crate::ControlRequest>,
     method: &str,
     params: serde_json::Value,
@@ -1989,7 +1989,7 @@ fn a_batch_the_cursor_acts_out_computes_nothing_on_the_window_thread() {
 }
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-fn plugin_package_for_worker_test(tag: &str) -> std::path::PathBuf {
+pub(crate) fn plugin_package_for_worker_test(tag: &str) -> std::path::PathBuf {
     let root = solidcraft_engine::io::vfs::temp_dir().join(format!("solidcraft-plugin-worker-{}-{tag}", std::process::id()));
     let dir = root.join("sample");
     std::fs::create_dir_all(&dir).unwrap();

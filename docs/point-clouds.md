@@ -29,6 +29,20 @@ about X so the file's Y is the design's Z. The turn is in the cloud's own frame:
 kept, and `up: z` puts the points back as the file has them. A cloud centred on insert is centred
 after the turn.
 
+## Exporting
+
+`pointcloud.export` writes the points that are shown (after filters and erasing), where the clouds sit in the design: `path` (its extension picks `.ply`, `.e57`, `.pcd`, `.xyz`, `.pts` or `.asc`), `clouds?` (default: every visible cloud), `separate?` (one file per cloud, named `path-stem` plus the cloud's name), `units?` (`mm`, the default, `cm`, `m`, `in` or `ft`; E57 is always in metres) and `overwrite?`. No file that exists is replaced without `overwrite: true`; every destination is checked before anything is written. `not_stored` in the result names what the format cannot hold. In the app, **Export…** on a cloud in the Browser, or the command with no parameters, asks for these and then for the file. `text` true writes a `.ply` as text (ASCII) instead of binary.
+
+| Format | Normals | Colours | Other point properties | Edges and faces |
+|---|---|---|---|---|
+| PLY (binary) | yes | yes | yes | yes |
+| PCD (binary) | yes | yes | yes | no |
+| E57 | yes (normals extension) | yes | intensity only | no |
+| XYZ, ASC (text, with a `//X Y Z ...` header) | yes | yes | intensity only | no |
+| PTS | no | yes | intensity only | no |
+
+Several clouds in one file (other than E57, which keeps one scan per cloud) keep only the properties all of them have. The files follow the published format rules; reading them in a particular other program is not part of the tests.
+
 ## Reloading
 
 A cloud remembers where its file was (`source`, the absolute path it was inserted from), so a
@@ -166,6 +180,21 @@ What the numbers do and do not say:
   cannot tell them apart from a real difference in shape. The result is a sampled geometric
   comparison, not a check of conformity to a specification.
 
+## Coloring by deviation
+
+`pointcloud.color_deviation` measures every point against a closed body, as above, and colors the cloud by the signed distance: excess and lacking material have their own limits, and `show` hides the points within or out of them without deleting any. The distances stay on the cloud as the `solidcraft.deviation` property and the side of the limits as `solidcraft.deviation_state`, whose value names carry the limits; both names are reserved. While a cloud is colored by deviation, the view draws the color scale as a tall bar at its right, below the navigator and left of panels docked there: excess at the top, lacking at the bottom, values in mm, the limits marked and the body named; it says when the body changed since it was measured (color the cloud again). In a short window the bar shrinks and leaves values out. Moving or turning the cloud, or changing its units or up axis, removes the coloring, and `pointcloud.edit` says so with `deviation_removed`; renaming and hiding keep it. The closest points are solved in batches on several copies of the body, one a thread.
+
+`mode` is `tri_state` (default: three flat colors, green within the limits, red excess, blue lacking, set by `within_color`, `excess_color` and `lacking_color` as `#rrggbb`) or `rainbow` (blue, cyan, green, yellow, orange, red, green at zero, from `-range_minus` to `+range_plus`, continuous or in an odd number of `bands`; values beyond an end take its color). `not_measured_color` applies to both. The limits `excess` and `lack` drive the counts and `show` in both modes and are marked on the legend. A second call on the same body, placement and points reuses the stored distances (`reused_distances` in the result), so changing colors, limits or `show` does not measure again. Long measures report their progress and stop when cancelled, leaving the design as it was.
+
+## Aligning a cloud to a body
+
+`pointcloud.align_to_body` moves a cloud, and only the cloud, to fit a body's surfaces, starting from where the cloud is, which must be within `max_distance` (5 mm unless asked). Each step takes the exact closest point of up to `samples` cloud points with the surface normal there, and moves the cloud onto the tangent planes. Points past a face's edge, and points much farther than the others, do not guide the step.
+
+- **Best fit** (no `faces`): every point near the body guides the fit. A manufacturing error is spread over the part.
+- **Datum alignment** (`faces`): only points whose closest point lies on those faces guide the fit, so an error elsewhere is measured whole. Motions the faces do not hold are left as they were (`constrained_dof` says how many of the six are held).
+
+The result gives the RMS distance and the share within `tolerance` before and after, on all sampled points for a best fit and, for a datum alignment, on the points that lie on the datum faces where the fit ends, and the share of all sampled points within tolerance of any face. A datum alignment also gives `datum_points_before` and `datum_points_after`, the sampled points on a datum face where the fit started and ended: the two can differ, so read the datum distances with them. When no placement fits better than the current one, the cloud is not moved. A move is one undo step and removes the cloud's deviation colors, which would be out of date. It is a local fit: from a poor start it can settle on the wrong faces.
+
 ## Tracing a scan in a sketch
 
 A sketch can be drawn over a scan with the ordinary sketch tools (#14352). Turn on **Snap to
@@ -223,8 +252,14 @@ Scripted `view.pick` calls use the stored point cloud placement, even while the 
   `occurrence.move` takes it).
 - `pointcloud.reload` — `cloud`; reads its file again (see [Reloading](#reloading)).
 - `pointcloud.delete`.
+- `pointcloud.merge`: `clouds` (two or more, by id or name; there is no "all"), `name?`, `keep_originals?` (default true); one new cloud holding the others' points where they sit, the sources hidden, or removed with `keep_originals` false. The result's `originals_kept` says which. The window's Merge command lists the clouds picked in the Browser for confirmation, hidden ones marked, and asks whether to keep them. Kept: the point properties every source has, normals (turned by each cloud's placement) and colours when all have them. Every point of the chosen clouds goes into the new one, those a filter hides too. `discarded` names the rest.
+- In the window, the Show/Hide key (V) hides and shows the clouds picked in the Browser, with whatever else is selected, in one undo step. F2 renames them when nothing else is selected: one in its row, several after one name, numbered in Browser order as F2 numbers several bodies, in one undo step.
+- `pointcloud.export`: see [Exporting](#exporting).
+- `pointcloud.restore`: `checkpoint`; the clouds that moved since that checkpoint go back, with the colours by deviation the move removed, as one undo step.
 - `pointcloud.deviation` — `cloud`, `body`; `faces?`, `tolerance?` (mm, default 0.1),
   `max_samples?`, `signed?`, `worst?`, `per_point?` (see [Deviation from a body](#deviation-from-a-body)).
+- `pointcloud.color_deviation`: `cloud`, `body`; `excess?`, `lack?`, `show?`, `mode?`, colors, `range_minus?`, `range_plus?`, `bands?` (see [Coloring by deviation](#coloring-by-deviation)).
+- `pointcloud.align_to_body` — `cloud`, `body`; `faces?`, `tolerance?`, `max_distance?`, `iterations?`, `samples?` (see [Aligning a cloud to a body](#aligning-a-cloud-to-a-body)).
 - `pointcloud.list` — each cloud with its `source`, its segment and triangle counts, its properties (name, whole-numbered or not, span, named
   values), its filters and its ramp's range as drawn (`color_range`).
 - `view.pick` — with `clouds: true` (or `cloud_radius`, or `point_px` in the app) picks cloud

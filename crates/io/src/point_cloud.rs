@@ -5,7 +5,7 @@
 //! evenly (every n-th point). The points are kept relative to the first one, in single precision.
 
 use cad_values::Vec3;
-use solidcraft_doc::point_cloud::{MAX_COORD, MAX_POINTS};
+use solidcraft_doc::point_cloud::{Column, Floats, MAX_COORD, MAX_POINTS, On};
 
 use crate::{IoError, Result};
 
@@ -160,6 +160,31 @@ fn numbers(line: &str, out: &mut Vec<f64>) -> bool {
     true
 }
 
+/// What a line `//X Y Z …` (as CloudCompare writes and reads) says the numbers of each point
+/// are. Only a header that starts with `X Y Z` counts.
+struct Layout {
+    rgb: Option<usize>,
+    normal: Option<[usize; 3]>,
+    intensity: Option<usize>,
+}
+
+impl Layout {
+    fn of(line: &str) -> Option<Layout> {
+        let names: Vec<String> =
+            line.trim().strip_prefix("//")?.split([' ', '\t', ',', ';']).filter(|t| !t.is_empty()).take(16).map(str::to_ascii_lowercase).collect();
+        let at = |name: &str| names.iter().position(|n| n == name);
+        if (at("x"), at("y"), at("z")) != (Some(0), Some(1), Some(2)) {
+            return None;
+        }
+        let rgb = at("r").filter(|r| at("g") == Some(r + 1) && at("b") == Some(r + 2));
+        let normal = match [at("nx"), at("ny"), at("nz")] {
+            [Some(x), Some(y), Some(z)] => Some([x, y, z]),
+            _ => None,
+        };
+        Some(Layout { rgb, normal, intensity: at("intensity") })
+    }
+}
+
 /// Read an XYZ file into `keep`; returns the thinning stride.
 fn read_xyz(bytes: &[u8], keep: &mut Keep) -> Result<u64> {
     let text = String::from_utf8_lossy(bytes);
@@ -169,6 +194,9 @@ fn read_xyz(bytes: &[u8], keep: &mut Keep) -> Result<u64> {
     if first.is_some_and(|word| word.eq_ignore_ascii_case("ncols")) {
         return Err(IoError::Invalid("the file is a grid of heights (an ESRI ASCII grid), not a list of points".into()));
     }
+    let layout = text.lines().find(|line| !line.trim().is_empty()).and_then(Layout::of);
+    let mut normals: [Vec<f32>; 3] = Default::default();
+    let mut levels: Vec<f32> = Vec::new();
     let mut v = Vec::with_capacity(16);
     // Count point rows when the physical lines could exceed the cap. A PTS count line,
     // comments, blank lines and invalid rows are not part of the sampling stride.
@@ -201,10 +229,11 @@ fn read_xyz(bytes: &[u8], keep: &mut Keep) -> Result<u64> {
             keep.bad += 1;
             continue;
         }
-        let at = *rgb_at.get_or_insert(match v.len() {
-            6 => Some(3),
-            n if n >= 7 => Some(4),
-            _ => None,
+        let at = *rgb_at.get_or_insert(match (&layout, v.len()) {
+            (Some(layout), _) => layout.rgb,
+            (None, 6) => Some(3),
+            (None, n) if n >= 7 => Some(4),
+            (None, _) => None,
         });
         keep.colored = at.is_some();
         eligible += 1;
@@ -215,7 +244,22 @@ fn read_xyz(bytes: &[u8], keep: &mut Keep) -> Result<u64> {
             let c = |k: usize| v.get(i + k).filter(|c| c.is_finite()).map(|c| c.round().clamp(0.0, 255.0) as u8);
             Some([c(0)?, c(1)?, c(2)?])
         });
+        let kept = keep.out.points.len();
         keep.push([v[0], v[1], v[2]], rgb);
+        if let Some(layout) = layout.as_ref().filter(|_| keep.out.points.len() > kept) {
+            let value = |at: usize| v.get(at).map_or(0.0, |v| *v as f32);
+            if let Some(at) = layout.normal {
+                normals.iter_mut().zip(at).for_each(|(all, at)| all.push(value(at)));
+            }
+            if let Some(at) = layout.intensity {
+                levels.push(value(at));
+            }
+        }
+    }
+    let points = keep.out.points.len() / 3;
+    let named = ["intensity", "nx", "ny", "nz"].into_iter().zip(std::iter::once(levels).chain(normals));
+    for (name, values) in named.filter(|(_, values)| points > 0 && values.len() == points) {
+        keep.out.complex.columns.push(Column { name: name.into(), on: On::Point, integer: false, values: Floats(values.into()) });
     }
     keep.out.source_points = data;
     Ok(stride)

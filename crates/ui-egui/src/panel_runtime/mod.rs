@@ -11,6 +11,7 @@ pub use app::*;
 pub use fixtures::*;
 pub(crate) use plugin::instance_for as plugin_instance;
 pub(crate) use plugin::queue_selection;
+pub(crate) use production::{add_missing_panel, remove_panels};
 #[cfg(test)]
 pub(crate) use plugin::{draw_with_images as draw_plugin_panel_with_images, resolve_icon as resolve_plugin_panel_icon};
 pub(crate) use preferences::PanelLayoutSnapshot;

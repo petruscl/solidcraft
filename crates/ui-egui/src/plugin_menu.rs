@@ -78,6 +78,10 @@ pub(crate) struct State {
     folder_consents: std::collections::BTreeMap<u64, solidcraft_engine::plugin::folders::DialogFolders>,
     panel_pick: Option<PanelPick>,
     panel_runs: Vec<PanelRun>,
+    /// The entry taking viewport clicks on point-cloud points ([`crate::plugin_cloud_pick`]).
+    pub(crate) cloud_pick: Option<crate::plugin_cloud_pick::CloudPick>,
+    /// The temporary mode a plugin's entry put the window in ([`crate::plugin_mode`]).
+    pub(crate) mode: Option<crate::plugin_mode::Mode>,
     /// The dialog the viewport previews this pass, found before the dialogs are taken out of
     /// `dialogs` to be drawn (`preview_commands` cannot find a dialog that is out of the list).
     previewed: Option<u64>,
@@ -198,6 +202,9 @@ pub(crate) struct Field {
     pub(crate) length_scale: Option<f64>,
 }
 
+/// The number annotation asking for a slider between `minimum` and `maximum`, in `multipleOf` steps.
+const SLIDER: &str = "x-solidcraft-slider";
+
 /// How a field sits in the dialog, from the layout annotations of `craft_plugin::layout`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Layout {
@@ -213,6 +220,8 @@ pub(crate) struct Layout {
     pub(crate) unit: Option<String>,
     /// An `https` page the field's help link opens.
     pub(crate) help: Option<String>,
+    /// A bounded number drawn as a slider (`x-solidcraft-slider`).
+    pub(crate) slider: bool,
 }
 impl Layout {
     fn read(property: &Value, collapsible: bool) -> Self {
@@ -228,6 +237,7 @@ impl Layout {
             unit_from: property.get(UNIT_FROM).and_then(Value::as_str).map(str::to_owned),
             unit: ["unit", "x-unit", "units"].into_iter().find_map(|key| text(key).filter(|u| !u.is_empty())),
             help: text(HELP).filter(|url| help_url(url)),
+            slider: property.get(SLIDER) == Some(&Value::Bool(true)),
         }
     }
 }
@@ -270,7 +280,14 @@ pub(crate) enum Kind {
         max: Option<usize>,
         names: bool,
     },
+    /// Point clouds of the design, sent as their ids; `one` for a field of at most one.
+    Clouds {
+        one: bool,
+    },
 }
+
+/// The annotation that makes an array property a list of point clouds (`true`).
+pub(crate) const CLOUDS_KEY: &str = "x-solidcraft-point-clouds";
 
 /// The annotation that makes an array property a selection field.
 pub(crate) const SELECTION_KEY: &str = "x-solidcraft-selection";
@@ -306,6 +323,8 @@ pub(crate) enum Input {
     Text(String),
     /// The picks, in the order they were picked.
     Selection(Vec<Sel>),
+    /// The point clouds chosen.
+    Clouds(Vec<solidcraft_engine::doc::ids::ObjectId>),
 }
 
 /// Why Run is off.
@@ -371,7 +390,7 @@ fn field(key: &str, property: &Value, required: bool) -> Option<(Field, Input)> 
     }
     let choice = p.contains_key("enum") || p.contains_key("oneOf");
     let allowed: &[&str] = match (kind, choice) {
-        ("number", false) => &["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"],
+        ("number", false) => &["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", SLIDER],
         ("integer", false) => &["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"],
         ("boolean", false) => &[],
         // A list of values, or of `{"const": value, "title": shown}` options; not both.
@@ -555,6 +574,7 @@ fn selection_field(key: &str, p: &Map<String, Value>, required: bool) -> Option<
         "$comment",
         "deprecated",
         SELECTION_KEY,
+        CLOUDS_KEY,
         "x-solidcraft-visible-when",
         "x-solidcraft-enabled-when",
         craft_plugin::layout::SECTION,
@@ -564,7 +584,12 @@ fn selection_field(key: &str, p: &Map<String, Value>, required: bool) -> Option<
     if p.keys().any(|k| !KEYWORDS.contains(&k.as_str())) {
         return None;
     }
+    let clouds = p.get(CLOUDS_KEY) == Some(&Value::Bool(true));
+    if p.contains_key(CLOUDS_KEY) && (!clouds || p.contains_key(SELECTION_KEY) || p.contains_key("items") || p.contains_key("minItems")) {
+        return None;
+    }
     let (accept, names) = match p.get(SELECTION_KEY) {
+        _ if clouds => (0, false),
         Some(annotation) => (annotated_accept(annotation)?, false),
         None => match key {
             "bodies" | "body_ids" => (crate::selection::BODIES, true),
@@ -592,7 +617,8 @@ fn selection_field(key: &str, p: &Map<String, Value>, required: bool) -> Option<
         Some(v) => Some(Some(v.as_str()?.trim()).filter(|s| !s.is_empty()).map(str::to_owned)),
     };
     let (title, tip) = (text("title")?, text("description")?);
-    let kind = Kind::Selection { accept, min: min.unwrap_or(0), max, names };
+    let kind = if clouds { Kind::Clouds { one: max == Some(1) } } else { Kind::Selection { accept, min: min.unwrap_or(0), max, names } };
+    let input = if clouds { Input::Clouds(Vec::new()) } else { Input::Selection(Vec::new()) };
     Some((
         Field {
             key: key.to_owned(),
@@ -622,7 +648,7 @@ fn selection_field(key: &str, p: &Map<String, Value>, required: bool) -> Option<
             layout: Layout::default(),
             length_scale: None,
         },
-        Input::Selection(Vec::new()),
+        input,
     ))
 }
 
@@ -769,6 +795,8 @@ fn default_input(field: &Field, value: &Value) -> Option<Input> {
             })
             .collect::<Option<Vec<_>>>()
             .map(Input::Selection),
+        // Which clouds is asked each time, never restored from another design.
+        Kind::Clouds { .. } => None,
     }
 }
 
@@ -905,6 +933,9 @@ pub(crate) fn params(fields: &[(Field, Input)]) -> Result<Value, Problem> {
                 };
                 Some(Value::Array(items))
             }
+            // No cloud chosen never means all of them.
+            (Kind::Clouds { .. }, Input::Clouds(ids)) if ids.is_empty() => return Err(missing()),
+            (Kind::Clouds { .. }, Input::Clouds(ids)) => Some(json!(ids)),
             _ => return Err(invalid()),
         };
         let Some(value) = value else {
@@ -962,7 +993,7 @@ fn within(kind: &Kind, value: &Value) -> bool {
             let n = s.chars().count();
             min_length.is_none_or(|m| n >= m) && max_length.is_none_or(|m| n <= m)
         }),
-        Kind::Boolean | Kind::Choice { .. } | Kind::Selection { .. } => true,
+        Kind::Boolean | Kind::Choice { .. } | Kind::Selection { .. } | Kind::Clouds { .. } => true,
     }
 }
 
@@ -1503,6 +1534,12 @@ impl<'de> serde::Deserialize<'de> for ImporterMemory {
     }
 }
 
+/// Whether a command entry's dialog starts from the values of its last run
+/// (`"x-solidcraft-remember": true` in its input schema).
+fn remembers(schema: &Value) -> bool {
+    schema.get("x-solidcraft-remember") == Some(&Value::Bool(true))
+}
+
 /// The values an entry's dialog starts from: only when that entry's own checkbox was left on.
 fn remembered<'a>(app: &'a SolveApp, plugin: &str, entry: &str) -> Option<&'a Value> {
     app.preferences.plugin_importer_options.get(plugin)?.get(entry).filter(|memory| memory.remember).map(|memory| &memory.values)
@@ -1846,6 +1883,18 @@ fn open_entry_as(app: &mut SolveApp, p: usize, e: usize, pressed: bool) {
         pick_entry_file(app, &plugin, &entry.name, None);
         return;
     }
+    if pressed && entry.mode().is_some() {
+        crate::plugin_mode::toggle(app, &plugin, entry);
+        return;
+    }
+    if pressed && let Some(command) = entry.host_command() {
+        app.start(command);
+        return;
+    }
+    if pressed && (entry.picks_cloud_points() || entry.drags_clouds() || entry.takes_cloud_area()) {
+        crate::plugin_cloud_pick::toggle(app, &plugin, entry);
+        return;
+    }
     open_entry_at(app, p, e, None, pressed);
 }
 
@@ -1936,7 +1985,7 @@ fn open_entry_at(app: &mut SolveApp, p: usize, e: usize, source: Option<String>,
         && entry.input_schema.get("x-solidcraft-dialog") == Some(&Value::Bool(false))
         && fields.as_ref().is_some_and(Vec::is_empty);
     let opens = (entry.kind == solidcraft_engine::plugin::EntryKind::Importer).then(|| entry.extensions.clone());
-    let saved = if opens.is_some() { remembered(app, &plugin.id, &entry.name).cloned() } else { None };
+    let saved = if opens.is_some() || remembers(&entry.input_schema) { remembered(app, &plugin.id, &entry.name).cloned() } else { None };
     if let Some(saved) = &saved
         && let Some(fields) = &mut fields
     {
@@ -1953,6 +2002,11 @@ fn open_entry_at(app: &mut SolveApp, p: usize, e: usize, source: Option<String>,
         fields.as_mut().and_then(|f| f.iter_mut().find(|(field, _)| field.visible && field.enabled && matches!(field.kind, Kind::Selection { .. })))
     {
         prefilled = prefill_selection(field, picks, &app.session.selection);
+    }
+    for (field, input) in fields.iter_mut().flatten() {
+        if let (Kind::Clouds { one }, Input::Clouds(ids)) = (&field.kind, input) {
+            *ids = crate::point_cloud_field::start(app, *one);
+        }
     }
     let available_pick_fields = available_pick_keys(fields.as_deref().unwrap_or_default());
     let hook = entry.dialog_hook.then(|| HookState {
@@ -2441,7 +2495,8 @@ fn retain_edits(fields: &mut [(Field, Input)], previous: &[(Field, Input)]) {
             (Kind::Text { .. }, Kind::Text { .. }, Input::Text(_))
             | (Kind::Number { .. }, Kind::Number { .. }, Input::Typed(_))
             | (Kind::Integer { .. }, Kind::Integer { .. }, Input::Typed(_))
-            | (Kind::Selection { .. }, Kind::Selection { .. }, Input::Selection(_)) => Some(value.clone()),
+            | (Kind::Selection { .. }, Kind::Selection { .. }, Input::Selection(_))
+            | (Kind::Clouds { .. }, Kind::Clouds { .. }, Input::Clouds(_)) => Some(value.clone()),
             _ => scalar_value(old, value).and_then(|v| default_input(field, &v)),
         };
         if let Some(value) = retained {
@@ -2558,6 +2613,16 @@ fn take_picks(dialog: &mut EntryDialog, picker: &crate::dialogs::Dialog, doc: &A
         dialog.selection_used = true;
         dialog.picks_cleared = false;
     }
+}
+
+/// What the selection fields of the open forms of this design hold.
+pub(crate) fn form_picks(app: &SolveApp) -> Vec<Sel> {
+    let open = app.plugin_menu.dialogs.iter().filter(|d| d.session == app.session.uid && !d.quiet);
+    open.flat_map(|d| d.fields.iter().flatten())
+        .filter_map(|(field, input)| if let Input::Selection(picks) = input { field.visible.then_some(picks) } else { None })
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 /// The open dialog whose selection fields the viewport picks into, if one does.
@@ -3091,6 +3156,10 @@ pub(crate) fn run_dialog(app: &mut SolveApp, id: u64) -> Result<(), String> {
     }
     let request = json!({"command":"plugin.run","params":{
         "path": dialog.plugin.path, "approval": dialog.plugin.approval, "entry": dialog.entry, "params": params, "form_guard": dialog.form_guard}});
+    if dialog.plugin.entries.iter().any(|e| e.name == dialog.entry && remembers(&e.input_schema)) {
+        let (plugin, entry) = (dialog.plugin.id.clone(), dialog.entry.clone());
+        remember_options(app, &plugin, &entry, &params, true);
+    }
     queue(app, id, request, Some(consent));
     Ok(())
 }
@@ -3101,6 +3170,7 @@ fn queue(app: &mut SolveApp, id: u64, request: Value, consent: Option<solidcraft
     let (req, reply) = solidcraft_control::ControlRequest::new("engine.execute", request);
     let ticket = req.ticket.clone();
     let serial = req.serial;
+    crate::plugin_rebuild_wait::note(app, serial);
     app.plugin_menu.pending.push((serial, session));
     if let Some(consent) = consent {
         app.plugin_menu.folder_consents.insert(serial, consent);
@@ -3138,6 +3208,11 @@ fn replace_waiting_change(app: &mut SolveApp, command: &str, params: &Value) -> 
     same
 }
 
+/// The serial of the panel action queued last.
+pub(crate) fn last_panel_run(app: &SolveApp) -> Option<u64> {
+    app.plugin_menu.panel_runs.last().map(|run| run.serial)
+}
+
 /// Panel actions enter the same namespaced command queue as the control channel.
 pub(crate) fn run_panel(app: &mut SolveApp, command: String, params: Value) -> Result<(), String> {
     if replace_waiting_change(app, &command, &params) {
@@ -3147,6 +3222,7 @@ pub(crate) fn run_panel(app: &mut SolveApp, command: String, params: Value) -> R
         return Err(tr!(app, "prefs.plugin_busy").into());
     }
     let (request, reply) = solidcraft_control::ControlRequest::new("engine.execute", json!({"command":command,"params":params}));
+    crate::plugin_rebuild_wait::note(app, request.serial);
     app.plugin_menu.pending.push((request.serial, app.session.uid));
     app.plugin_menu.panel_runs.push(PanelRun { serial: request.serial, session: app.session.uid, reply, source_guard: None, received: None });
     app.control_held.push_back(request);
@@ -3205,6 +3281,7 @@ pub(crate) fn poll(app: &mut SolveApp) {
                 }
             },
         };
+        crate::plugin_cloud_pick::finished(app, run.serial, &value);
         if value.get("ok") != Some(&Value::Bool(true)) {
             if let Some(reason) = panel_refusal_reason(&value) {
                 app.set_localized_status(reason, false);
@@ -3299,7 +3376,9 @@ fn poll_dialog(app: &mut SolveApp, id: u64) {
         let error = error.strip_prefix("plugin: ").unwrap_or(error);
         let failed = tr!("ui.plugin_dialog_failed", error = error);
         if !dialog.quiet {
-            dialog.error = Some(failed);
+            // A refusal the plugin worded for the user is shown as it is; only a failure says
+            // that the plugin did not run.
+            dialog.error = Some(panel_refusal_reason(&reply).unwrap_or(failed));
             return;
         }
         // No dialog to say it in: a refusal or failure is said as a panel action's is.
@@ -3385,7 +3464,12 @@ fn poll_dialog(app: &mut SolveApp, id: u64) {
         done = format!("{done} · {last_warn}");
     }
     app.plugin_menu.dialogs.remove(at);
-    app.set_status(done, false);
+    crate::plugin_cloud_pick::absorb(app, &reply);
+    // An entry that says what it did is quoted as it is.
+    match crate::plugin_cloud_pick::entry_status(&reply) {
+        Some(status) => app.set_localized_status(status, false),
+        None => app.set_status(done, false),
+    }
     open_requested_forms(app, &reply, source_guard);
 }
 
@@ -3408,9 +3492,16 @@ fn open_requested_forms(app: &mut SolveApp, reply: &Value, source_guard: Option<
     }
 }
 
+/// Whether an entry's form is on the screen for the design shown: Esc is its.
+pub(crate) fn form_open(app: &SolveApp) -> bool {
+    app.plugin_menu.dialogs.iter().any(|d| !d.quiet && d.sketch_faces.is_none() && d.session == app.session.uid)
+}
+
 /// Draw every open entry dialog, each in its own window.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     poll(app);
+    crate::plugin_mode::tick(app);
+    crate::plugin_cloud_pick::tick(app, ctx);
     sync_picks(app);
     poll_hooks(app, ctx);
     app.plugin_menu.previewed = preview_commands(app).map(|(id, _, _)| id);
@@ -3891,6 +3982,9 @@ fn body(
                             let mut idle = None;
                             let (index, target) = if let Some(index) = slot { (index, &mut *picker) } else { (pick_index, &mut idle) };
                             selection_row(app, ui, id, index, field, items, target, claim);
+                        } else if let (&Kind::Clouds { one }, Input::Clouds(ids)) = (&field.kind, &mut *input) {
+                            render(ui, [ToolField::content(&format!("label:{}", field.key), Content::Note(&field.label))]);
+                            crate::point_cloud_field::show(app, ui, ids, one);
                         } else {
                             let (browsed, edited, highlighted) = form_fields::field_row(app, ui, plugin, field, input);
                             if let Some(font) = highlighted {
@@ -4014,6 +4108,9 @@ fn selection_row(
         let mut idle = crate::dialogs::Dialog::new(crate::dialogs::Kind::PluginPick { dialog: id }, vec![selection_input(field, picks)]);
         idle.active = usize::MAX;
         crate::dialogs::input_rows_range(&mut idle, ui, &app.session, names, 0..1);
+        if let Some((_, item)) = &idle.list_hover {
+            crate::plugin_pick_highlight::hover(ui.ctx(), item);
+        }
         if let Some(input) = idle.inputs.first() {
             picks.clone_from(&input.items);
         }

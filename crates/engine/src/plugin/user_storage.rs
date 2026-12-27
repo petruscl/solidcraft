@@ -55,6 +55,57 @@ pub fn load(settings: &Path, id: &str) -> Result<Data> {
     load_snapshot(settings, id).map(|(data, _, _)| data)
 }
 
+/// What tells one version of a record from another without reading it. A save renames a new file
+/// into place, so its identity changes along with its times.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    identity: (u64, i64, i64),
+}
+
+fn stamp(meta: &std::fs::Metadata) -> Stamp {
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt as _;
+        (meta.ino(), meta.ctime(), meta.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let identity = (0, 0, 0);
+    Stamp { modified: meta.modified().ok(), len: meta.len(), identity }
+}
+
+/// [`load`] for a caller that asks on every frame: the record is read again only when the file
+/// on disk is another one, so nothing older than what is there is ever answered.
+pub fn load_unchanged(settings: &Path, id: &str) -> Result<std::sync::Arc<Data>> {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    /// Far more plugins than have toggles; past it the cache starts over.
+    const KEPT: usize = 64;
+    thread_local! {
+        static CACHE: RefCell<BTreeMap<PathBuf, (Stamp, Arc<Data>)>> = const { RefCell::new(BTreeMap::new()) };
+    }
+    let path = path(settings, id)?;
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => meta,
+        // Absent, a link or unreadable: nothing is kept, and `load` says which.
+        _ => return load(settings, id).map(Arc::new),
+    };
+    let now = stamp(&meta);
+    if let Some(data) = CACHE.with_borrow(|cache| cache.get(&path).filter(|(then, _)| *then == now).map(|(_, data)| data.clone())) {
+        return Ok(data);
+    }
+    // Stamped before the read: a save in between is read again next time.
+    let data = Arc::new(load(settings, id)?);
+    CACHE.with_borrow_mut(|cache| {
+        if cache.len() >= KEPT {
+            cache.clear();
+        }
+        cache.insert(path, (now, data.clone()));
+    });
+    Ok(data)
+}
+
 /// The parsed map, the hash of the exact bytes read, and those bytes (none when absent).
 fn load_snapshot(settings: &Path, id: &str) -> Result<(Data, Option<[u8; 32]>, Option<Vec<u8>>)> {
     let path = path(settings, id)?;

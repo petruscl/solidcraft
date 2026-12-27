@@ -14,7 +14,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::canvas::base64_decode;
 use crate::ids::ObjectId;
-pub use crate::point_cloud_complex::{Column, Complex, Filter, Floats, Indices, Keep, MAX_CELLS, MAX_COLUMNS, MAX_NAMES, Names, On};
+pub use crate::point_cloud_complex::{
+    Column, Complex, DEVIATION, DEVIATION_COLORS, DEVIATION_RAINBOW, DEVIATION_STATE, Deviation, Filter, Floats, Indices, Keep, MAX_CELLS,
+    MAX_COLUMNS, MAX_NAMES, NORMAL_NAMES, Names, On, deviation_names,
+};
 use crate::{DocError, IDENTITY, Mat, Result};
 
 /// Most points one cloud may hold.
@@ -312,12 +315,28 @@ impl PointCloud {
         if up == self.up {
             return;
         }
-        let turn = |p: [f64; 3]| up.stand(self.up.lay(p));
+        let from = self.up;
+        let turn = move |p: [f64; 3]| up.stand(from.lay(p));
         let o = turn([self.origin.x, self.origin.y, self.origin.z]);
         let points: Vec<f32> = self.points.iter().flat_map(|p| turn(p.map(f64::from)).map(|v| v as f32)).collect();
         self.origin = Vec3::new(o[0], o[1], o[2]);
         self.points = Points::new(points.into());
+        self.turn_normals(&turn);
         self.up = up;
+    }
+    /// Turns the points' normals, kept in the frame of the points, as `turn` turns a direction.
+    fn turn_normals(&mut self, turn: &dyn Fn([f64; 3]) -> [f64; 3]) {
+        let Some(at) = self.complex.normal_columns() else { return };
+        let columns = at.map(|i| self.complex.columns.get(i).map(|c| c.values.0.clone()));
+        let [Some(x), Some(y), Some(z)] = columns else { return };
+        let turned: Vec<[f64; 3]> =
+            x.iter().zip(y.iter()).zip(z.iter()).map(|((x, y), z)| turn([f64::from(*x), f64::from(*y), f64::from(*z)])).collect();
+        for (k, i) in at.into_iter().enumerate() {
+            if let Some(column) = self.complex.columns.get_mut(i) {
+                let values: Vec<f32> = turned.iter().map(|n| n.get(k).copied().unwrap_or(0.0) as f32).collect();
+                column.values.0 = values.into();
+            }
+        }
     }
     pub fn is_empty(&self) -> bool {
         self.points.len() == 0
@@ -327,6 +346,13 @@ impl PointCloud {
         let p = self.points.get(i)?;
         let local = self.origin + Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
         Some(crate::apply_point(&self.transform, local))
+    }
+    /// The `i`th point's normal in the design: the file's, turned by the cloud's placement
+    /// (rotation only). `None` when the cloud has no normals.
+    pub fn world_normal(&self, i: usize) -> Option<Vec3> {
+        let at = self.complex.normal_columns()?;
+        let value = |k: usize| self.complex.columns.get(k).and_then(|c| c.values.0.get(i)).map(|v| f64::from(*v));
+        Some(crate::apply_vector(&self.transform, Vec3::new(value(at[0])?, value(at[1])?, value(at[2])?)))
     }
     /// Transform a world-space ray `(o, d)` into the raw `points` frame (before `origin` and
     /// `transform`). Because `transform` is rigid, distances along and perpendicular to the ray
@@ -439,12 +465,27 @@ impl PointCloud {
     pub fn height_range_now(&self) -> Option<[f64; 2]> {
         self.height_range.or_else(|| self.auto_height_range())
     }
+    /// The color of each point (by index) when the cloud is colored by its distance to a body.
+    pub fn deviation_colors(&self) -> Option<impl Fn(usize) -> [u8; 3] + '_> {
+        if self.color_by != ColorBy::Property || self.color_property.as_deref() != Some(DEVIATION) {
+            return None;
+        }
+        let style = self.complex.deviation.as_deref()?;
+        let values = &self.complex.column(DEVIATION, On::Point)?.values.0;
+        let states = &self.complex.column(DEVIATION_STATE, On::Point)?.values.0;
+        Some(move |i: usize| {
+            let value = values.get(i).copied().unwrap_or(0.0);
+            style.color(f64::from(value), states.get(i).is_some_and(|s| *s != 2.0))
+        })
+    }
     /// The colour of each point (by index) as the cloud is shown, the ramp over `range`.
     pub fn shade(&self, range: Option<[f64; 2]>) -> impl Fn(usize) -> [u8; 3] + '_ {
         let single = self.color.unwrap_or(PLAIN).map(byte);
         let plain = PLAIN.map(byte);
         let column = self.color_property.as_deref().and_then(|n| self.complex.column(n, On::Point));
+        let deviated = self.deviation_colors();
         move |i| match self.color_by {
+            ColorBy::Property if deviated.is_some() => deviated.as_ref().map_or(plain, |color| color(i)),
             ColorBy::File => self.colors.get(i).unwrap_or(plain),
             ColorBy::Single => single,
             ColorBy::Height => match (range, self.points.get(i)) {

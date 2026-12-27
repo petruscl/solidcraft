@@ -78,6 +78,110 @@ pub struct Complex {
     pub columns: Vec<Column>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<Names>,
+    /// The coloring by distance to a body, while the cloud has one.
+    #[serde(rename = "solidcraft_deviation", default, skip_serializing_if = "Option::is_none")]
+    pub deviation: Option<Box<Deviation>>,
+}
+
+/// The property holding each point's signed distance to a body, and the one saying on which
+/// side of the tolerance it is. The names are reserved, so that they do not clash with a property
+/// an imported file brought.
+pub const DEVIATION: &str = "solidcraft.deviation";
+pub const DEVIATION_STATE: &str = "solidcraft.deviation_state";
+
+/// The names of [`DEVIATION_STATE`]'s values.
+pub fn deviation_names(lack: f64, excess: f64) -> Names {
+    Names {
+        property: DEVIATION_STATE.to_string(),
+        values: vec![
+            (-1, format!("Lacking beyond -{lack} mm")),
+            (0, "Within tolerance".to_string()),
+            (1, format!("Excess beyond +{excess} mm")),
+            (2, "Not measured".to_string()),
+        ],
+    }
+}
+
+/// The names files give each point's normal: PLY's, then PCD's.
+pub const NORMAL_NAMES: [[&str; 3]; 2] = [["nx", "ny", "nz"], ["normal_x", "normal_y", "normal_z"]];
+
+/// How a cloud colored by deviation is drawn, and what its distances were measured against.
+/// Saved with the cloud, so that the view and its legend are the same after opening the design.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Deviation {
+    /// The most lacking and excess material within tolerance (mm, positive).
+    pub lack: f64,
+    pub excess: f64,
+    /// A gradual scale through several colors; otherwise three flat colors.
+    pub rainbow: bool,
+    /// The flat colors (sRGB). `not_measured` also serves the rainbow.
+    pub within_color: [u8; 3],
+    pub excess_color: [u8; 3],
+    pub lacking_color: [u8; 3],
+    pub not_measured_color: [u8; 3],
+    /// The lower and upper ends of the rainbow (mm, positive magnitudes).
+    pub minus: f64,
+    pub plus: f64,
+    /// The number of bands of the rainbow; 0 is continuous.
+    #[serde(default)]
+    pub bands: u32,
+    /// What the distances were measured on: the same body, placement and points give the same.
+    pub key: String,
+    /// The body measured against, by name.
+    #[serde(default)]
+    pub body: String,
+    /// That body's shape when measured (see [`Deviation::shape_key`] of the engine): a body
+    /// that no longer matches leaves the coloring outdated.
+    #[serde(default)]
+    pub body_key: String,
+}
+
+/// The default colors: within, excess, lacking, not measured.
+pub const DEVIATION_COLORS: [[u8; 3]; 4] = [[0, 170, 70], [220, 45, 40], [40, 90, 220], [150, 150, 150]];
+
+/// The rainbow from the lower end to the upper one, at positions from -1 to 1. Green is at zero.
+pub const DEVIATION_RAINBOW: [(f64, [u8; 3]); 6] =
+    [(-1.0, [40, 70, 220]), (-0.5, [0, 185, 220]), (0.0, [0, 170, 70]), (1.0 / 3.0, [240, 220, 0]), (2.0 / 3.0, [245, 140, 0]), (1.0, [220, 45, 40])];
+
+impl Deviation {
+    /// Where the signed distance `value` lies on the rainbow, from -1 (the lower end) to 1.
+    pub fn position(&self, value: f64) -> f64 {
+        let end = if value < 0.0 { self.minus } else { self.plus };
+        let t = if end > 0.0 { (value / end).clamp(-1.0, 1.0) } else { 0.0 };
+        let steps = f64::from(self.bands.saturating_sub(1));
+        if steps >= 1.0 { ((t + 1.0) * 0.5 * steps).round() / steps * 2.0 - 1.0 } else { t }
+    }
+    /// The rainbow's color at `position` (-1 to 1).
+    pub fn rainbow_color(position: f64) -> [u8; 3] {
+        let t = if position.is_finite() { position.clamp(-1.0, 1.0) } else { 0.0 };
+        let mut low = DEVIATION_RAINBOW[0];
+        for high in DEVIATION_RAINBOW {
+            if t <= high.0 {
+                let width = high.0 - low.0;
+                let f = if width > 0.0 { (t - low.0) / width } else { 1.0 };
+                return std::array::from_fn(|k| {
+                    let (a, b) = (f64::from(low.1[k]), f64::from(high.1[k]));
+                    (a + (b - a) * f).round().clamp(0.0, 255.0) as u8
+                });
+            }
+            low = high;
+        }
+        low.1
+    }
+    /// The color of a point at signed distance `value`, or of one that was not measured.
+    pub fn color(&self, value: f64, measured: bool) -> [u8; 3] {
+        if !measured {
+            self.not_measured_color
+        } else if self.rainbow {
+            Self::rainbow_color(self.position(value))
+        } else if value > self.excess {
+            self.excess_color
+        } else if value < -self.lack {
+            self.lacking_color
+        } else {
+            self.within_color
+        }
+    }
 }
 
 /// Most named values of one label.
@@ -115,7 +219,7 @@ impl Names {
 
 impl Complex {
     pub fn is_empty(&self) -> bool {
-        self.segments.is_empty() && self.triangles.is_empty() && self.columns.is_empty() && self.names.is_empty()
+        self.segments.is_empty() && self.triangles.is_empty() && self.columns.is_empty() && self.names.is_empty() && self.deviation.is_none()
     }
     /// The subcomplex spanned by the points `kept` marks: those points, numbered in order, with
     /// their numbers, and the segments and triangles all of whose corners are among them, with
@@ -156,7 +260,14 @@ impl Complex {
                 Column { values: Floats(values.into()), ..c.clone() }
             })
             .collect();
-        (Complex { segments, triangles, columns, names: self.names.clone() }, left_out)
+        (Complex { segments, triangles, columns, names: self.names.clone(), deviation: self.deviation.clone() }, left_out)
+    }
+    /// Where each point's normal is among `columns` (x, y and z), when the file brought all three.
+    pub fn normal_columns(&self) -> Option<[usize; 3]> {
+        NORMAL_NAMES.iter().find_map(|names| {
+            let at = |n: &str| self.columns.iter().position(|c| c.on == On::Point && c.name.eq_ignore_ascii_case(n));
+            Some([at(names[0])?, at(names[1])?, at(names[2])?])
+        })
     }
     pub fn segment_count(&self) -> usize {
         self.segments.0.len() / 2
@@ -208,6 +319,16 @@ impl Complex {
         }
         if self.names.len() > MAX_COLUMNS || self.names.iter().any(|n| n.values.is_empty() || n.values.len() > MAX_NAMES) {
             return bad("too many named values".into());
+        }
+        if let Some(d) = &self.deviation {
+            if ![d.lack, d.excess, d.minus, d.plus].iter().all(|v| v.is_finite() && *v >= 0.0) {
+                return bad("the deviation coloring's limits must be finite and not negative".into());
+            }
+            // Their lengths are checked with every other property's, above.
+            let has = |name: &str| self.columns.iter().any(|c| c.name == name && c.on == On::Point);
+            if !has(DEVIATION) || !has(DEVIATION_STATE) {
+                return bad("the deviation coloring does not have its distances".into());
+            }
         }
         Ok(())
     }
@@ -325,6 +446,7 @@ mod tests {
                 Column { name: "role".into(), on: On::Segment, integer: true, values: Floats(vec![0.0, 4.0].into()) },
             ],
             names: Vec::new(),
+            deviation: None,
         };
         // Never the numbers as text (a container keeps them as a part); an older design's base64 reads.
         let mut json = serde_json::to_value(&complex).unwrap();
@@ -361,5 +483,73 @@ mod tests {
         let mut short = complex.clone();
         short.columns[1].values = Floats(vec![0.0].into());
         assert!(short.check(3).is_err(), "one role for two segments");
+    }
+}
+
+#[cfg(test)]
+mod deviation_tests {
+    use super::*;
+
+    #[test]
+    fn tri_state_is_flat_and_the_rainbow_is_exact_at_its_ends_and_at_zero() {
+        let [within_color, excess_color, lacking_color, not_measured_color] = DEVIATION_COLORS;
+        let mut style = Deviation {
+            lack: 0.1,
+            excess: 0.2,
+            rainbow: false,
+            within_color,
+            excess_color,
+            lacking_color,
+            not_measured_color,
+            minus: 0.4,
+            plus: 2.0,
+            bands: 0,
+            key: String::new(),
+            body: String::new(),
+            body_key: String::new(),
+        };
+        assert_eq!([0.2, -0.1, 0.21, -0.11].map(|v| style.color(v, true)), [within_color, within_color, excess_color, lacking_color]);
+        assert_eq!(style.color(5.0, false), not_measured_color);
+        style.rainbow = true;
+        assert_eq!(
+            [0.0, 2.0, 9.0, -0.4, -9.0].map(|v| style.color(v, true)),
+            [[0, 170, 70], [220, 45, 40], [220, 45, 40], [40, 70, 220], [40, 70, 220]]
+        );
+        assert_eq!(style.position(1.0), 0.5);
+        style.bands = 3;
+        assert_eq!([0.9, 1.1, -0.3, -0.1].map(|v| style.position(v)), [0.0, 1.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_damaged_deviation_coloring_is_refused() {
+        let [within_color, excess_color, lacking_color, not_measured_color] = DEVIATION_COLORS;
+        let style = Deviation {
+            lack: 0.1,
+            excess: 0.2,
+            rainbow: true,
+            within_color,
+            excess_color,
+            lacking_color,
+            not_measured_color,
+            minus: 0.4,
+            plus: 2.0,
+            bands: 0,
+            key: String::new(),
+            body: "Box".into(),
+            body_key: String::new(),
+        };
+        let column = |name: &str, n: usize| Column { name: name.into(), on: On::Point, integer: false, values: Floats(vec![0.0; n].into()) };
+        let complex = |style: Deviation, columns| Complex { columns, deviation: Some(Box::new(style)), ..Complex::default() };
+        let both = |n| vec![column(DEVIATION, n), column(DEVIATION_STATE, n)];
+        complex(style.clone(), both(2)).check(2).unwrap();
+        for bad in [f64::NAN, f64::INFINITY, -0.1] {
+            for field in 0..4 {
+                let mut d = style.clone();
+                *[&mut d.lack, &mut d.excess, &mut d.minus, &mut d.plus][field] = bad;
+                assert!(complex(d, both(2)).check(2).is_err(), "limit {field} = {bad}");
+            }
+        }
+        assert!(complex(style.clone(), both(1)).check(2).is_err(), "distances of another count");
+        assert!(complex(style, vec![column(DEVIATION, 2)]).check(2).is_err(), "a column is missing");
     }
 }

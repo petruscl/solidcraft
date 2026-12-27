@@ -372,7 +372,10 @@ mod plugin;
 pub(crate) use plugin::shared_corners as plugin_shared_corners;
 mod plugin_storage;
 mod point_cloud;
+mod point_cloud_align;
 mod point_cloud_deviation;
+pub use point_cloud_deviation::body_key as point_cloud_body_key;
+mod point_cloud_fit;
 mod pulleys;
 #[cfg(test)]
 mod pulleys_tests;
@@ -393,6 +396,7 @@ pub(crate) use measure_sel::measure_items;
 pub(crate) use measure_sel::{face_surface_of, shape_of};
 pub(crate) use measure_shape::Shape;
 pub(crate) use point_cloud::filters as point_cloud_filters;
+pub use point_cloud::{CloudSelected, CloudSelection};
 pub(crate) use script::recorded_step_params;
 pub(crate) use script::step_params;
 mod package_flatten;
@@ -976,6 +980,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(sketch_canvas::COMMANDS.iter());
     v.extend(canvas_sketch::COMMANDS.iter());
     v.extend(point_cloud::COMMANDS.iter());
+    v.extend(point_cloud_align::COMMANDS.iter());
     v.extend(point_cloud_deviation::COMMANDS.iter());
     v.extend(scan_align::COMMANDS.iter());
     v.extend(sketch_3d::COMMANDS.iter());

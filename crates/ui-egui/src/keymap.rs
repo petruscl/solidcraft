@@ -7,7 +7,9 @@ use crate::ui_kit::BackingTooltipExt as _;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use solidcraft_engine::{CommandSpec, command_specs};
+use solidcraft_engine::CommandSpec;
+#[cfg(test)]
+use solidcraft_engine::command_specs;
 
 use crate::SolveApp;
 use crate::ui_kit;
@@ -498,7 +500,7 @@ pub(crate) fn user_key_holder_in(keymap: &Keymap, id: &str, key: &str) -> Option
         .iter()
         .filter(|(other, keys)| other.as_str() != id && clash(other, id) && keys.iter().any(|k| k == key))
         // A saved key can name a command that no longer exists; it holds nothing.
-        .find_map(|(other, _)| solidcraft_engine::find_command(other).map(|c| c.id))
+        .find_map(|(other, _)| crate::workspace_keys::find(other).map(|c| c.id))
 }
 
 /// The keys a command has with no keyboard profile: its registered shortcut, and for Redo also
@@ -553,7 +555,7 @@ pub fn display_for(app: &SolveApp, id: &str) -> Option<String> {
 /// the user gave its key to another command. A display that keeps shown keys between frames keeps
 /// [`KeyContext`] beside the bindings and is rebuilt when either changes.
 pub(crate) fn shown_key(app: &SolveApp, id: &str) -> Option<String> {
-    keys(app, id).into_iter().find(|key| match command_here(app, key, |other| solidcraft_engine::find_command(other).is_some()) {
+    keys(app, id).into_iter().find(|key| match command_here(app, key, |other| crate::workspace_keys::find(other).is_some()) {
         Some(other) => other == id,
         // No other command takes the key here. It stays this command's, unless Keep model keys out
         // of sketches keeps a model command's key from running in the open sketch.
@@ -621,7 +623,7 @@ pub fn display_starting(app: &SolveApp, id: &'static str) -> Option<String> {
 
 /// Commands bound to `key` now.
 pub fn commands_for(app: &SolveApp, key: &str) -> Vec<&'static str> {
-    command_specs().into_iter().filter(|c| keys_for_spec(app, c).contains(&key)).map(|c| c.id).collect()
+    crate::workspace_keys::specs(app).into_iter().filter(|c| keys_for_spec(app, c).contains(&key)).map(|c| c.id).collect()
 }
 
 /// Where a command's shortcut works: in a sketch (the SKETCH tab's tools), in the model (the
@@ -669,7 +671,7 @@ fn runs_everywhere(id: &str) -> bool {
 /// tool's in the model.
 pub fn command_for(app: &SolveApp, key: &str) -> Option<&'static str> {
     command_here(app, key, |id| {
-        solidcraft_engine::find_command(id).is_some_and(|c| crate::render_workspace::interactive_command_info(app, c).enabled)
+        crate::workspace_keys::find(id).is_some_and(|c| crate::render_workspace::interactive_command_info(app, c).enabled)
     })
 }
 
@@ -836,7 +838,9 @@ pub fn bind(app: &mut SolveApp, id: &str, key: &str, replace: bool) -> Result<()
 /// other commands use the key unless `replace` (they lose that key and keep their others). A
 /// sketch tool and a model command may share a key: each runs in its own mode.
 pub fn bind_at(app: &mut SolveApp, id: &str, slot: Option<usize>, key: &str, replace: bool) -> Result<(), String> {
-    let spec = solidcraft_engine::find_command(id).ok_or_else(|| format!("no command `{id}`"))?;
+    // Listing the commands makes those of plugin workspaces known.
+    let _ = crate::workspace_keys::specs(app);
+    let spec = crate::workspace_keys::find(id).ok_or_else(|| format!("no command `{id}`"))?;
     let canonical = if key.is_empty() { String::new() } else { canonical_key(key).ok_or("unknown shortcut key")? };
     let key = canonical.as_str();
     if reserved_for(id, key) {
@@ -849,7 +853,7 @@ pub fn bind_at(app: &mut SolveApp, id: &str, slot: Option<usize>, key: &str, rep
     if !key.is_empty() {
         let others: Vec<&'static str> = commands_for(app, key).into_iter().filter(|o| *o != id && clash(o, id)).collect();
         if !others.is_empty() && !replace {
-            let names: Vec<&str> = others.iter().filter_map(|o| solidcraft_engine::find_command(o).map(|c| c.label)).collect();
+            let names: Vec<&str> = others.iter().filter_map(|o| crate::workspace_keys::find(o).map(|c| c.label)).collect();
             return Err(format!("{key} is already used by {}", names.join(", ")));
         }
         for o in others {
@@ -1099,7 +1103,7 @@ pub fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
         let q = if filtering { app.prefs_window.shell.filter.trim().to_lowercase() } else { app.keymap.filter.to_lowercase() };
         modifier_keys(app, ui, &q);
-        let commands: Vec<_> = command_specs()
+        let commands: Vec<_> = crate::workspace_keys::specs(app)
             .into_iter()
             .filter_map(|c| {
                 let keys = keys_for_spec(app, c);

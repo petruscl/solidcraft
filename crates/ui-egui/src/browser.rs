@@ -26,6 +26,7 @@ mod features;
 mod point_clouds;
 pub use point_clouds::CloudPanel;
 pub(crate) use point_clouds::point_cloud_tracks;
+pub(crate) use point_clouds::{act_on as act_on_point_clouds, merge_undo as merge_cloud_undo, picked as picked_point_clouds, rename_all as rename_point_clouds};
 
 /// Find for a feature shows the whole tree, so it ends a search (#1413).
 pub(crate) fn reveal_feature(app: &mut SolveApp, id: u64, body: &str) {
@@ -338,6 +339,29 @@ fn find_occurrence_in_tree(app: &mut SolveApp, path: &[u64]) {
 
 /// Another design is shown: the rows the last Find in Browser opened were that design's, and the
 /// next Find leaves this one's rows as they are.
+/// Lets go of the picked clouds and what was opened on them.
+pub(crate) fn forget_cloud_picks(app: &mut SolveApp) {
+    app.tree.picked_clouds.clear();
+    app.tree.cloud_anchor = None;
+    app.tree.cloud_rename_inline = false;
+    app.tree.cloud_export = None;
+    app.tree.cloud_merge = None;
+    if app.menu.rename.as_ref().is_some_and(|r| matches!(r.what, crate::context_menu::RenameWhat::PointCloud(_) | crate::context_menu::RenameWhat::PointClouds(_))) {
+        app.menu.rename = None;
+    }
+    app.tree.clouds_of = Some((app.session.uid, app.session.document_id.clone()));
+}
+
+/// Another design shown, or another document read into this one, however it came: the ids
+/// picked would name other clouds.
+pub(crate) fn follow_cloud_picks(app: &mut SolveApp) {
+    match &app.tree.clouds_of {
+        Some((session, document)) if *session == app.session.uid && *document == app.session.document_id => {}
+        Some(_) => forget_cloud_picks(app),
+        None => app.tree.clouds_of = Some((app.session.uid, app.session.document_id.clone())),
+    }
+}
+
 pub(crate) fn forget_found(app: &mut SolveApp) {
     app.tree.found_rows.clear();
     app.tree.found = None;
@@ -508,6 +532,18 @@ pub struct TreeState {
     pub canvas_panel: Option<CanvasPanel>,
     /// The Edit Point Cloud panel.
     pub cloud_panel: Option<CloudPanel>,
+    /// The point clouds picked in the Browser (Cmd/Ctrl adds): a drag of one moves them all.
+    pub picked_clouds: Vec<ObjectId>,
+    /// F2 asked to rename picked clouds: their first row takes the editor.
+    pub(crate) cloud_rename_inline: bool,
+    /// The Merge Point Clouds dialog, while it is open.
+    pub(crate) cloud_merge: Option<crate::point_cloud_merge_ui::Dialog>,
+    /// The Export Point Clouds dialog, while it is open.
+    pub(crate) cloud_export: Option<crate::point_cloud_export_ui::Dialog>,
+    /// The cloud a Shift+click ranges from.
+    pub cloud_anchor: Option<ObjectId>,
+    /// The design (session and document) the picked clouds are of: ids are per document.
+    clouds_of: Option<(u64, String)>,
     /// What the Section Analysis dialog's OK made, per plane of the section, for Edit to start from.
     pub section_dialog: Vec<crate::dialogs::SectionDraft>,
     /// What waits for the Capture Position question: a command id, or [`SAVE`].
@@ -1612,6 +1648,7 @@ fn click_select(app: &mut SolveApp, how: Option<&How>, sel: Option<Sel>) -> bool
         }
     } else {
         app.tree.picked_components.clear();
+        app.tree.picked_clouds.clear();
         app.tree.picked_joints.clear();
         let _ = app.run("select.set", json!({ "items": [sel.clone()] }));
         // A sketch's or a feature's row shows its dimensions on the model, as a click on it
@@ -2480,6 +2517,8 @@ pub(crate) fn editors(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::browser_prompts::capture_prompt(app, ui.ctx());
     crate::browser_canvas::panel(app, ui.ctx());
     point_clouds::panel(app, ui.ctx());
+    crate::point_cloud_export_ui::show(app, ui.ctx());
+    crate::point_cloud_merge_ui::show(app, ui.ctx());
     crate::sketch_attachment_ui::panel(app, ui.ctx());
 }
 
@@ -2727,6 +2766,7 @@ fn component_rows_inner(
             let ctrl = !r.keyed && rows.ui().input(|i| i.modifiers.command || i.modifiers.ctrl);
             if !ctrl {
                 app.tree.picked_components.clear();
+                app.tree.picked_clouds.clear();
                 let _ = app.run("select.clear", json!({}));
             }
             if app.tree.picked_components.contains(&id) {
@@ -3736,6 +3776,7 @@ pub(crate) fn joint_origin_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: 
                 app.tree.picked_joints.clear();
                 app.tree.picked_links.clear();
                 app.tree.picked_components.clear();
+                app.tree.picked_clouds.clear();
                 app.tree.picked_timeline_groups.clear();
                 app.tree.timeline_anchor = None;
             }
@@ -4438,6 +4479,7 @@ pub(crate) fn select_weld(app: &mut SolveApp, id: u64) {
     app.tree.picked_links.clear();
     app.tree.picked_canvases.clear();
     app.tree.picked_components.clear();
+    app.tree.picked_clouds.clear();
     let _ = app.run("select.clear", json!({}));
     app.tree.selected_weld = Some(id);
     app.tree.selected_weld_in = app.session.uid;
@@ -4940,6 +4982,7 @@ fn canvas_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &mut
                 if r.keyed || !rows.ui().input(|i| i.modifiers.command || i.modifiers.ctrl) {
                     app.tree.picked_canvases.clear();
                     app.tree.picked_components.clear();
+                    app.tree.picked_clouds.clear();
                     app.tree.picked_joints.clear();
                     let _ = app.run("select.clear", json!({}));
                 }

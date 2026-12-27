@@ -1195,6 +1195,19 @@ impl Session {
         self.recheck.is_some()
     }
 
+    /// Whether a rebuild is pending that [`Session::settle_recheck`] takes once it ends: a sketch,
+    /// live links or a provisional state hold it off.
+    pub fn recheck_can_settle(&self) -> bool {
+        self.recheck.is_some() && self.live_links.is_none() && self.active_sketch.is_none() && !self.provisional
+    }
+
+    /// Rebuild the design beside the window again, as opening another build's saved model does.
+    /// For tests of what waits for that rebuild.
+    #[doc(hidden)]
+    pub fn start_recheck_for_test(&mut self) {
+        self.recheck = Recheck::start(self.doc.clone(), None, self.model.state(), self.validation());
+    }
+
     /// Start the rebuild beside the window ([`Session::settle_recheck`]), if it has not started:
     /// for the window once it is idle.
     pub fn begin_recheck(&self) {

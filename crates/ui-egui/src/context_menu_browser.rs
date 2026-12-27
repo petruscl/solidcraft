@@ -152,6 +152,8 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 RenameWhat::Joint(j)
             } else if let Some(s) = p.get("section").and_then(Value::as_str) {
                 RenameWhat::SavedSection(s.to_string())
+            } else if let Some(c) = p.get("cloud").and_then(ObjectId::from_json) {
+                RenameWhat::PointCloud(c)
             } else {
                 return true;
             };
@@ -378,10 +380,22 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::dialogs::start_from_sketch(app, command, id);
             }
         }
+        "ui.exportPointClouds" => {
+            crate::point_cloud_export_ui::open(app, p.get("cloud").and_then(ObjectId::from_json));
+        }
         "ui.editPointCloud" => {
             if let Some(c) = p.get("cloud").and_then(ObjectId::from_json) {
                 app.tree.cloud_panel = Some(crate::browser::CloudPanel::new(app, c));
             }
+        }
+        "ui.deletePointClouds" | "ui.showPointClouds" | "ui.hidePointClouds" => {
+            let ids: Vec<ObjectId> = p.get("clouds").and_then(Value::as_array).into_iter().flatten().filter_map(ObjectId::from_json).collect();
+            let visible = match item.id.as_ref() {
+                "ui.showPointClouds" => Some(true),
+                "ui.hidePointClouds" => Some(false),
+                _ => None,
+            };
+            crate::browser::act_on_point_clouds(app, &ids, visible);
         }
         "scan.align" if item.params.is_some() => {
             if let Some(c) = p.get("cloud").and_then(ObjectId::from_json) {

@@ -168,6 +168,8 @@ pub struct Built {
     /// it. A combine's target (and a join's tools) outline its result; a tool it ghosts, its own
     /// shape. A body with none is not lit, its old faces fighting with the preview.
     pub outlines: Vec<(String, Arc<Mesh>)>,
+    /// The point clouds as a plugin run's preview leaves them, drawn in place of the design's.
+    pub clouds: Option<Vec<solidcraft_engine::doc::point_cloud::PointCloud>>,
     /// Why the feature failed, when the scene only shows its tool body.
     pub error: Option<String>,
     /// The faces the feature refused, grouped by why, when `error` is such a refusal: the
@@ -433,6 +435,8 @@ pub struct PreviewState {
     pub replaced: Vec<String>,
     /// What hovering one of them outlines (see [`Built::outlines`]).
     pub outlines: Vec<(String, Arc<Mesh>)>,
+    /// The point clouds as a plugin run's preview leaves them, drawn in place of the design's.
+    pub clouds: Option<Vec<solidcraft_engine::doc::point_cloud::PointCloud>>,
     /// The preview scene for the GPU and its key (changes whenever the scene does).
     pub slot: SceneSlot,
     pub key: u64,
@@ -703,6 +707,7 @@ impl PreviewState {
             self.bounds = Aabb3::EMPTY;
             self.replaced.clear();
             self.outlines.clear();
+            self.clouds = None;
             self.set_scene(GpuScene::default());
         }
     }
@@ -739,7 +744,8 @@ impl PreviewState {
         self.mirror_meets = None;
         self.mirror_decided = None;
         self.mirror_ok_set = None;
-        self.points.clear();
+        self.clouds = None;
+                self.points.clear();
         self.directions.clear();
         self.axes.clear();
         self.centrelines.clear();
@@ -854,6 +860,7 @@ impl PreviewState {
                 self.sketches = b.sketches;
                 self.replaced = b.replaced;
                 self.outlines = b.outlines;
+                self.clouds = b.clouds;
                 self.bounds = b.bounds;
                 self.plugin_view = b.plugin_view;
                 self.active = true;
@@ -2154,6 +2161,7 @@ fn build_copies(before: &ModelState, after: &ModelState, sources: &[String], c: 
         sketches: Vec::new(),
         replaced: Vec::new(),
         outlines: Vec::new(),
+        clouds: None,
         error: None,
         refused: None,
         warning: None,
@@ -2257,6 +2265,7 @@ fn build_tool(before: &ModelState, after: &ModelState, c: Colors, op: &str) -> B
         sketches: Vec::new(),
         replaced: Vec::new(),
         outlines: Vec::new(),
+        clouds: None,
         error: None,
         refused: None,
         warning: None,
@@ -2453,7 +2462,9 @@ pub fn build(before: &ModelState, after: &ModelState, c: Colors) -> Built {
 /// [`build`] of a plugin run's preview: the bodies the run makes are drawn as Run leaves them,
 /// in their own colours and see-through where they are ([`new_body_looks`]).
 pub(crate) fn build_plugin_run(p: &solidcraft_engine::Preview, c: Colors) -> Built {
-    build_as(&p.before, &p.after, c, None, &new_body_looks(p))
+    let mut built = build_as(&p.before, &p.after, c, None, &new_body_looks(p));
+    built.clouds = Some(p.doc.point_clouds.clone());
+    built
 }
 
 /// [`build`], or as a combine shows its result: in the selected colour (with any piece a cut or
@@ -2777,6 +2788,7 @@ fn build_scene(
         sketches,
         replaced,
         outlines,
+        clouds: None,
         error: None,
         refused: None,
         warning: None,
@@ -3490,6 +3502,7 @@ mod tests {
             sketches: Vec::new(),
             replaced: vec!["Lid".into()],
             outlines: Vec::new(),
+            clouds: None,
             error: None,
             refused: None,
             warning: None,

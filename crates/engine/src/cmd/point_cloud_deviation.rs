@@ -5,19 +5,28 @@
 //! Each distance is the kernel's closest-point solve on the exact surfaces, edges and vertices
 //! ([`solidcraft_kernel::point_closest`]), never a tessellation, so the result does not depend on
 //! how finely the body is drawn. A sign comes from the kernel's exact point classification
-//! ([`solidcraft_kernel::Body::classify_points`]), and only for a body that encloses a volume.
+//! ([`solidcraft_kernel::points_classify`]), and only for a body that encloses a volume.
 
 use cad_values::Vec3;
 use serde_json::Value;
-use solidcraft_kernel::{Members, PointClass};
+use sha2::{Digest, Sha256};
+use solidcraft_doc::point_cloud::{
+    ColorBy, Column, DEVIATION, DEVIATION_COLORS, DEVIATION_STATE, Deviation, Filter, Floats, Keep, On, PointCloud, deviation_names,
+};
+use solidcraft_kernel::points::ClassifiedPoint;
+use solidcraft_kernel::{BodyDistance, Members, PointClass};
 
 use super::CommandSpec;
 use crate::params::bad;
-use crate::schema::point_cloud_deviation::{DeviationFailure, DeviationPoint, MAX_FACES, PointCloudDeviationParams, PointCloudDeviationResult};
+use crate::schema::point_cloud_deviation::{
+    DeviationFailure, DeviationPoint, MAX_FACES, PointCloudColorDeviationParams, PointCloudColorDeviationResult, PointCloudDeviationParams,
+    PointCloudDeviationResult,
+};
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
 
 const CONTRACT: TypedContract<PointCloudDeviationParams> = TypedContract::new();
+const COLOR_CONTRACT: TypedContract<PointCloudColorDeviationParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] =
     &[CommandSpec::new("pointcloud.deviation", "Point Cloud Deviation", crate::checked!("pointcloud.deviation", deviation))
@@ -36,7 +45,234 @@ pub static COMMANDS: &[CommandSpec] =
              distances (with per_point), body_tolerance_mm, point_precision_mm, warnings. Distances are measured on the exact faces, edges and vertices \
              of the body as placed now, from the cloud as placed now; nothing changes. Statistics count each measured point once and are null when no \
              point was measured. The maximum is a sampled maximum, and points far from a part of the body say nothing about that part",
+        ),
+    CommandSpec::new("pointcloud.color_deviation", "Color Cloud by Deviation", crate::checked!("pointcloud.color_deviation", color_deviation))
+        .icon("compare")
+        .contract(&COLOR_CONTRACT)
+        .output(output_schema_for::<PointCloudColorDeviationResult>)
+        .params(
+            "cloud: id or name; body: name of a closed body; excess?, lack?: mm still within tolerance (default 0.1); show?: all|within|outside; \
+             mode?: tri_state (default: three flat colors) | rainbow (blue, cyan, green, yellow, orange, red, green at zero); within_color?, \
+             excess_color?, lacking_color?, not_measured_color?: #rrggbb; range_minus?, range_plus?: the rainbow's ends in mm (default three times \
+             the tolerance of that side); bands?: 0 continuous (default) or an odd number from 3 to 31 → within, excess, lacking, not_measured, \
+             max_abs_mm, excess_tolerance_mm, lack_tolerance_mm, mode, reused_distances. Colors every point by its signed distance to the body. A \
+             second call on the same body, placement and points reuses the distances",
         )];
+
+fn color_deviation(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "pointcloud.color_deviation";
+    let excess = number(cmd, p, "excess", TOLERANCE, 0.0001..=1000.0)?;
+    let lack = number(cmd, p, "lack", TOLERANCE, 0.0001..=1000.0)?;
+    let show = match p.get("show") {
+        None | Some(Value::Null) => "all",
+        Some(Value::String(x)) if matches!(x.as_str(), "all" | "within" | "outside") => x.as_str(),
+        _ => return Err(bad(cmd, "`show` must be all, within or outside")),
+    };
+    let rainbow = match p.get("mode") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(x)) if x == "tri_state" => false,
+        Some(Value::String(x)) if x == "rainbow" => true,
+        _ => return Err(bad(cmd, "`mode` must be tri_state or rainbow")),
+    };
+    let [within_color, excess_color, lacking_color, not_measured_color] = [
+        color(cmd, p, "within_color", DEVIATION_COLORS[0])?,
+        color(cmd, p, "excess_color", DEVIATION_COLORS[1])?,
+        color(cmd, p, "lacking_color", DEVIATION_COLORS[2])?,
+        color(cmd, p, "not_measured_color", DEVIATION_COLORS[3])?,
+    ];
+    let minus = number(cmd, p, "range_minus", 3.0 * lack, 0.0001..=3000.0)?;
+    let plus = number(cmd, p, "range_plus", 3.0 * excess, 0.0001..=3000.0)?;
+    let bands = number(cmd, p, "bands", 0.0, 0.0..=31.0)?;
+    if bands.fract() != 0.0 || (bands != 0.0 && (bands < 3.0 || (bands as u32).is_multiple_of(2))) {
+        return Err(bad(cmd, "`bands` must be 0 or an odd whole number from 3 to 31, so that one band is centered on zero"));
+    }
+    let i = find_cloud(s, p, cmd)?;
+    let count = s.doc.point_clouds.get(i).map_or(0, |c| c.len());
+    if count == 0 || count > MAX_SAMPLES_LIMIT {
+        return Err(bad(cmd, format!("the cloud must have 1 to {MAX_SAMPLES_LIMIT} points")));
+    }
+    let body_name = match p.get("body") {
+        Some(Value::String(n)) => n.clone(),
+        _ => return Err(bad(cmd, "`body` must be a body name")),
+    };
+    let key = measured_key(s, i, &body_name, cmd)?;
+    let body_key = body_shape_key(s, &body_name, cmd)?;
+    let reused = s.doc.point_clouds.get(i).and_then(|c| stored_distances(c, &key));
+    let reused_distances = reused.is_some();
+    let distances: Vec<Option<f32>> = match reused {
+        Some(d) => d,
+        None => {
+            let measure = serde_json::json!({
+                "cloud": p.get("cloud"), "body": body_name, "signed": true, "per_point": true, "max_samples": MAX_SAMPLES_LIMIT, "worst": 0,
+            });
+            let measured = deviation(s, &measure)?;
+            let found = measured.get("distances").and_then(Value::as_array).filter(|d| d.len() == count);
+            let found = found.ok_or_else(|| EngineError::Other(format!("{cmd}: the measure did not answer every point")))?;
+            found.iter().map(|d| d.as_f64().map(|d| d as f32)).collect()
+        }
+    };
+
+    let (mut values, mut states) = (Vec::with_capacity(count), Vec::with_capacity(count));
+    let mut counts = [0usize; 4];
+    let mut max_abs = 0.0_f64;
+    for distance in distances {
+        let (value, state, slot) = match distance.map(f64::from) {
+            None => (0.0, 2.0, 3),
+            Some(d) if d > excess => (d, 1.0, 1),
+            Some(d) if d < -lack => (d, -1.0, 2),
+            Some(d) => (d, 0.0, 0),
+        };
+        max_abs = max_abs.max(value.abs());
+        values.push(value as f32);
+        states.push(state);
+        if let Some(n) = counts.get_mut(slot) {
+            *n += 1;
+        }
+    }
+    let mut cloud = s.doc.point_clouds.get(i).ok_or_else(|| bad(cmd, "point cloud"))?.clone();
+    clear_deviation_colors(&mut cloud);
+    // The names are ours: what a file brought under them gives way.
+    cloud.complex.columns.retain(|c| c.name != DEVIATION && c.name != DEVIATION_STATE);
+    cloud.complex.names.retain(|n| n.property != DEVIATION_STATE);
+    cloud.complex.columns.push(Column { name: DEVIATION.into(), on: On::Point, integer: false, values: Floats(values.into()) });
+    cloud.complex.columns.push(Column { name: DEVIATION_STATE.into(), on: On::Point, integer: true, values: Floats(states.into()) });
+    cloud.complex.names.push(deviation_names(lack, excess));
+    cloud.complex.deviation = Some(Box::new(Deviation {
+        lack,
+        excess,
+        rainbow,
+        within_color,
+        excess_color,
+        lacking_color,
+        not_measured_color,
+        minus,
+        plus,
+        bands: bands as u32,
+        key,
+        body: body_name.clone(),
+        body_key,
+    }));
+    let kept = match show {
+        "within" => Some(vec![0]),
+        "outside" => Some(vec![-1, 1]),
+        _ => None,
+    };
+    if let Some(values) = kept {
+        cloud.filters.push(Filter { property: DEVIATION_STATE.into(), keep: Keep::Values { values } });
+    }
+    cloud.color_by = ColorBy::Property;
+    cloud.color_property = Some(DEVIATION.into());
+    cloud.height_range = Some([-minus, plus]);
+    cloud.check()?;
+    let slot = s.doc_mut().point_clouds.get_mut(i).ok_or_else(|| bad(cmd, "point cloud"))?;
+    *slot = cloud;
+    let [within, excess_count, lacking, not_measured] = counts;
+    let out = PointCloudColorDeviationResult {
+        within,
+        excess: excess_count,
+        lacking,
+        not_measured,
+        max_abs_mm: max_abs,
+        excess_tolerance_mm: excess,
+        lack_tolerance_mm: lack,
+        mode: if rainbow { "rainbow" } else { "tri_state" }.into(),
+        reused_distances,
+        param_warnings: Vec::new(),
+    };
+    serde_json::to_value(out).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+/// A color parameter as `#rrggbb`, `default` when absent.
+fn color(cmd: &str, p: &Value, key: &str, default: [u8; 3]) -> Result<[u8; 3]> {
+    let text = match p.get(key) {
+        None | Some(Value::Null) => return Ok(default),
+        Some(Value::String(x)) if x.trim().is_empty() => return Ok(default),
+        Some(Value::String(x)) => x.trim(),
+        _ => "",
+    };
+    let hex = text.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    let value = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).ok_or_else(|| bad(cmd, format!("`{key}` must be a color as #rrggbb")))?;
+    let [_, r, g, b] = value.to_be_bytes();
+    Ok([r, g, b])
+}
+
+/// The shape of the body `body` as placed, to tell later whether it is still the one a coloring
+/// measured. `None` when there is no such body or it cannot be encoded.
+pub fn body_key(state: &solidcraft_doc::ModelState, body: &str) -> Option<String> {
+    let record = solidcraft_kernel::encode_native_body(&state.body(body)?.body).ok()?;
+    Some(Sha256::digest(&record).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn body_shape_key(s: &mut Session, body: &str, cmd: &str) -> Result<String> {
+    let state = s.world_state()?;
+    body_key(&state, body).ok_or_else(|| bad(cmd, format!("no body `{body}`")))
+}
+
+/// What the distances of the cloud `i` to the body `body` depend on: the body as placed, the
+/// cloud's points and its placement.
+fn measured_key(s: &mut Session, i: usize, body: &str, cmd: &str) -> Result<String> {
+    let st = s.world_state()?;
+    let model = st.body(body).ok_or_else(|| bad(cmd, format!("no body `{body}`")))?;
+    let record = solidcraft_kernel::encode_native_body(&model.body).map_err(|e| bad(cmd, format!("`{body}`: {e}")))?;
+    let cloud = s.doc.point_clouds.get(i).ok_or_else(|| bad(cmd, "point cloud"))?;
+    let mut hash = Sha256::new();
+    hash.update(&record);
+    for v in cloud.transform.iter().flatten().chain([&cloud.origin.x, &cloud.origin.y, &cloud.origin.z]) {
+        hash.update(v.to_le_bytes());
+    }
+    for k in 0..cloud.len() {
+        for v in cloud.points.get(k).into_iter().flatten() {
+            hash.update(v.to_le_bytes());
+        }
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The signed distances an earlier coloring measured, when they are still those of `key`.
+fn stored_distances(cloud: &PointCloud, key: &str) -> Option<Vec<Option<f32>>> {
+    cloud.complex.deviation.as_ref().filter(|d| d.key == key)?;
+    let values = &cloud.complex.column(DEVIATION, On::Point)?.values.0;
+    let states = &cloud.complex.column(DEVIATION_STATE, On::Point)?.values.0;
+    (values.len() == cloud.len() && states.len() == cloud.len())
+        .then(|| values.iter().zip(states.iter()).map(|(v, s)| (*s != 2.0).then_some(*v)).collect())
+}
+
+/// The points of one call to the kernel: between two, the command says how far it is and stops
+/// when it was cancelled.
+const PROGRESS_BATCH: usize = 4096;
+
+/// `work` over `points` in batches, reported as `stage` to whoever watches the command.
+pub(super) fn in_batches<T>(cmd: &str, stage: &str, points: &[Vec3], work: impl Fn(&[Vec3]) -> Result<Vec<T>>) -> Result<Vec<T>> {
+    let mut out = Vec::with_capacity(points.len());
+    for (k, chunk) in points.chunks(PROGRESS_BATCH).enumerate() {
+        if solidcraft_doc::progress::cancelled() {
+            return Err(EngineError::Cancelled(cmd.to_string()));
+        }
+        solidcraft_doc::progress::item(Some((stage, k * PROGRESS_BATCH, points.len())));
+        out.extend(work(chunk)?);
+    }
+    solidcraft_doc::progress::item(None);
+    Ok(out)
+}
+
+/// Takes off what coloring by deviation put on `cloud` (its distances, their filter and the
+/// coloring by them): whether there was any.
+pub(super) fn clear_deviation_colors(cloud: &mut PointCloud) -> bool {
+    // Only what a coloring recorded: a property of an imported file is left alone.
+    if cloud.complex.deviation.take().is_none() {
+        return false;
+    }
+    let ours = |name: &str| name == DEVIATION || name == DEVIATION_STATE;
+    cloud.complex.columns.retain(|c| !ours(&c.name));
+    cloud.complex.names.retain(|n| !ours(&n.property));
+    cloud.filters.retain(|f| !ours(&f.property));
+    if cloud.color_property.as_deref() == Some(DEVIATION) {
+        cloud.color_property = None;
+        cloud.color_by = if cloud.color.is_some() { ColorBy::Single } else { ColorBy::File };
+        cloud.height_range = None;
+    }
+    true
+}
 
 /// The default tolerance (mm).
 const TOLERANCE: f64 = 0.1;
@@ -47,14 +283,12 @@ const MAX_SAMPLES_LIMIT: usize = 2_000_000;
 const WORST: usize = 10;
 /// The most failures listed.
 const MAX_FAILURES: usize = 100;
-/// The most threads the closest-point solves run on.
-const THREADS: usize = 16;
 
 /// What the sign of a signed distance means.
 const SIGN_CONVENTION: &str = "positive outside the body's material, negative inside it, zero on its boundary (within the body's tolerance)";
 
 /// A number parameter in `range`, `default` when absent.
-fn number(cmd: &str, p: &Value, key: &str, default: f64, range: std::ops::RangeInclusive<f64>) -> Result<f64> {
+pub(super) fn number(cmd: &str, p: &Value, key: &str, default: f64, range: std::ops::RangeInclusive<f64>) -> Result<f64> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v
@@ -76,7 +310,7 @@ fn flag(cmd: &str, p: &Value, key: &str) -> Result<Option<bool>> {
 /// The cloud's index in the document, by `cloud`: its id or its name. A number is an id first
 /// and a name only when no cloud has that id; a string is a name first and an id only when no
 /// cloud has that name. A cloud named "2" then never hides the cloud with id 2 from `cloud: 2`.
-fn find_cloud(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
+pub(super) fn find_cloud(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
     let (key, id_first) = match p.get("cloud") {
         Some(Value::Number(n)) => (n.to_string(), true),
         Some(Value::String(x)) => (x.clone(), false),
@@ -90,7 +324,7 @@ fn find_cloud(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
 }
 
 /// `faces`: the face indices, each below `count`, without repeats, in the order given.
-fn face_list(cmd: &str, p: &Value, count: usize) -> Result<Option<Vec<usize>>> {
+pub(super) fn face_list(cmd: &str, p: &Value, count: usize) -> Result<Option<Vec<usize>>> {
     let list = match p.get("faces") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::Array(a)) if a.len() <= MAX_FACES => a,
@@ -132,6 +366,40 @@ fn sample_step(n: usize, max: usize) -> usize {
 /// place, at most `m` × 2⁻²⁴, so the point is off by at most √3 × `m` × 2⁻²⁴.
 fn f32_precision(m: f64) -> f64 {
     3.0_f64.sqrt() * m.abs() * (1.0 / 16_777_216.0)
+}
+
+/// The closest point of each of `points` on the faces `faces` of `body`, or why it has none.
+///
+/// The points are solved in batches ([`solidcraft_kernel::points_closest`]); a point the batch
+/// leaves out is solved alone, for the kernel's reason.
+pub(super) fn closest_points(
+    cmd: &str,
+    points: &[Vec3],
+    body: &solidcraft_kernel::Body,
+    faces: &[usize],
+) -> Result<Vec<std::result::Result<BodyDistance, String>>> {
+    let found = in_batches(cmd, "Measuring distances", points, |chunk| {
+        solidcraft_kernel::points_closest(chunk, body, faces).map_err(|e| bad(cmd, format!("the closest points: {e}")))
+    })?;
+    if found.len() != points.len() {
+        return Err(EngineError::Other(format!("{cmd}: the measure did not answer every point")));
+    }
+    Ok(points
+        .iter()
+        .zip(found)
+        .map(|(&point, found)| {
+            let found = match found {
+                Some(d) => Ok(Some(d)),
+                None => solidcraft_kernel::point_closest(point, body, Members::Faces(faces)),
+            };
+            match found {
+                Ok(Some(d)) if d.distance.is_finite() && d.to.is_finite() => Ok(d),
+                Ok(Some(_)) => Err("the kernel gave a distance that is not finite".to_string()),
+                Ok(None) => Err("the body has no exact faces to measure against".to_string()),
+                Err(e) => Err(e.to_string()),
+            }
+        })
+        .collect())
 }
 
 /// One sampled point's outcome.
@@ -213,36 +481,44 @@ fn deviation(s: &mut Session, p: &Value) -> Result<Value> {
     let magnitude = cloud.points.bounds().map(|(lo, hi)| lo.iter().chain(hi.iter()).fold(0.0_f64, |m, v| m.max(f64::from(*v).abs()))).unwrap_or(0.0);
     let point_precision_mm = f32_precision(magnitude);
 
-    let outcomes: Vec<Outcome> = solidcraft_kernel::map_on_threads(&indices, THREADS, |&i| {
-        let Some(point) = cloud.world_point(i) else { return Outcome::Failed("the point is missing from the cloud".to_string()) };
-        if !(point.x.is_finite() && point.y.is_finite() && point.z.is_finite()) {
-            return Outcome::Failed("the point's coordinates are not finite".to_string());
-        }
-        match solidcraft_kernel::point_closest(point, body, Members::Faces(members)) {
-            Ok(Some(d)) if d.distance.is_finite() && d.to.is_finite() => Outcome::Measured { distance: d.distance, point, closest: d.to },
-            Ok(Some(_)) => Outcome::Failed("the kernel gave a distance that is not finite".to_string()),
-            Ok(None) => Outcome::Failed("the body has no exact faces to measure against".to_string()),
-            Err(e) => Outcome::Failed(e.to_string()),
-        }
-    })
-    .into_iter()
-    .map(|o| o.unwrap_or_else(|| Outcome::Failed("the closest-point solve stopped".to_string())))
-    .collect();
+    let points: Vec<Option<Vec3>> =
+        indices.iter().map(|&i| cloud.world_point(i).filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())).collect();
+    let finite: Vec<Vec3> = points.iter().flatten().copied().collect();
+    let mut found = closest_points(cmd, &finite, body, members)?.into_iter();
+    let outcomes: Vec<Outcome> = points
+        .iter()
+        .map(|point| {
+            let Some(point) = *point else { return Outcome::Failed("the point is missing or its coordinates are not finite".to_string()) };
+            match found.next() {
+                Some(Ok(d)) => Outcome::Measured { distance: d.distance, point, closest: d.to },
+                Some(Err(reason)) => Outcome::Failed(reason),
+                None => Outcome::Failed("the closest-point solve stopped".to_string()),
+            }
+        })
+        .collect();
 
     // The sign of each measured point, from one exact classification of the body.
     let measured_points: Vec<Vec3> =
         outcomes.iter().filter_map(|o| if let Outcome::Measured { point, .. } = o { Some(*point) } else { None }).collect();
     let classes: Option<Vec<PointClass>> = if signed && !measured_points.is_empty() {
-        match body.classify_points(&measured_points) {
-            Ok(c) if c.len() == measured_points.len() => Some(c),
-            Ok(_) => return Err(EngineError::Other(format!("{cmd}: the point classification gave the wrong number of answers"))),
-            Err(e) => {
-                return Err(bad(
-                    cmd,
-                    format!("the points could not be classified inside or outside `{body_name}` ({e}); measure with signed: false"),
-                ));
-            }
+        let found = in_batches(cmd, "Finding the side of each point", &measured_points, |chunk| {
+            solidcraft_kernel::points_classify(chunk, body).map_err(|e| {
+                bad(cmd, format!("the points could not be classified inside or outside `{body_name}` ({e}); measure with signed: false"))
+            })
+        })?;
+        if found.len() != measured_points.len() {
+            return Err(EngineError::Other(format!("{cmd}: the point classification gave the wrong number of answers")));
         }
+        Some(
+            found
+                .into_iter()
+                .map(|c| match c {
+                    ClassifiedPoint::Inside => PointClass::Inside,
+                    ClassifiedPoint::Outside => PointClass::Outside,
+                    ClassifiedPoint::On { .. } => PointClass::OnBoundary,
+                })
+                .collect(),
+        )
     } else {
         None
     };
@@ -342,7 +618,7 @@ mod tests {
     use cad_geom::det::DetMath;
     use serde_json::{Value, json};
 
-    use super::sample_step;
+    use super::{DEVIATION, sample_step};
     use crate::Session;
 
     /// A binary PLY of `points` in a fresh temporary folder; its path.
@@ -378,6 +654,21 @@ mod tests {
 
     fn f(v: &Value, k: &str) -> f64 {
         v[k].as_f64().unwrap_or(f64::NAN)
+    }
+
+    #[test]
+    fn a_cloud_is_colored_and_filtered_by_its_deviation() {
+        let pts = [[5.0, 5.0, 10.05], [10.0, 10.0, 10.3], [10.0, 15.0, 9.6]];
+        let mut s = box_and_cloud("color", &pts);
+        let r = s.execute("pointcloud.color_deviation", &json!({"cloud": "scan", "body": "Box", "show": "outside"})).unwrap();
+        assert_eq!((r["within"].as_u64(), r["excess"].as_u64(), r["lacking"].as_u64()), (Some(1), Some(1), Some(1)));
+        let cloud = &s.doc.point_clouds[0];
+        assert_eq!(cloud.color_property.as_deref(), Some(DEVIATION));
+        assert_eq!(cloud.len(), 3, "no point is deleted");
+        let shown: Vec<bool> = (0..3).map(|i| cloud.point_filter().keeps(i, cloud.world_point(i).unwrap())).collect();
+        assert_eq!(shown, [false, true, true]);
+        s.execute("pointcloud.color_deviation", &json!({"cloud": "scan", "body": "Box"})).unwrap();
+        assert!(s.doc.point_clouds[0].filters.is_empty());
     }
 
     #[test]
@@ -521,5 +812,65 @@ mod tests {
         ] {
             assert!(s.execute("pointcloud.deviation", &p).is_err(), "{p} should be refused");
         }
+    }
+
+    fn colored(s: &Session) -> bool {
+        s.doc.point_clouds[0].complex.deviation.is_some() && s.doc.point_clouds[0].deviation_colors().is_some()
+    }
+
+    #[test]
+    fn moving_the_cloud_takes_its_coloring_off_and_renaming_or_hiding_does_not() {
+        let mut s = box_and_cloud("moved", &[[5.0, 5.0, 10.05], [10.0, 10.0, 10.3]]);
+        let color = |s: &mut Session| {
+            s.execute("pointcloud.color_deviation", &json!({"cloud": s.doc.point_clouds[0].id, "body": "Box", "show": "outside"})).unwrap()
+        };
+        let shifted = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0.5]);
+        let identity = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+        color(&mut s);
+        for p in
+            [json!({"name": "renamed"}), json!({"visible": false}), json!({"visible": true}), json!({"matrix": identity}), json!({"units": "mm"})]
+        {
+            let mut p = p;
+            p["cloud"] = json!(s.doc.point_clouds[0].id);
+            let r = s.execute("pointcloud.edit", &p).unwrap();
+            assert!(r.get("deviation_removed").is_none() && colored(&s), "{p}: {r}");
+        }
+        for change in [json!({"matrix": shifted}), json!({"units": "cm"}), json!({"up": "y"})] {
+            color(&mut s);
+            let mut p = change;
+            p["cloud"] = json!(s.doc.point_clouds[0].id);
+            let r = s.execute("pointcloud.edit", &p).unwrap();
+            let cloud = &s.doc.point_clouds[0];
+            assert_eq!(r["deviation_removed"], json!(true), "{p}: {r}");
+            assert!(!colored(&s) && cloud.filters.is_empty() && cloud.color_property.is_none(), "{p}");
+            assert!(cloud.property_names().all(|n| !n.starts_with("solidcraft.")), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_property_a_file_brought_is_left_alone() {
+        let mut s = box_and_cloud("imported", &[[5.0, 5.0, 10.05], [10.0, 10.0, 10.3]]);
+        let column = |name: &str| solidcraft_doc::point_cloud::Column {
+            name: name.into(),
+            on: solidcraft_doc::point_cloud::On::Point,
+            integer: false,
+            values: solidcraft_doc::point_cloud::Floats(vec![7.0, 8.0].into()),
+        };
+        s.doc_mut().point_clouds[0].complex.columns = vec![column("deviation"), column("deviation_state"), column(DEVIATION)];
+        let id = s.doc.point_clouds[0].id;
+        let kept = |s: &Session| {
+            let complex = &s.doc.point_clouds[0].complex;
+            ["deviation", "deviation_state"].iter().all(|n| complex.columns.iter().any(|c| &c.name == n && c.values.0.as_ref() == [7.0_f32, 8.0]))
+        };
+        s.execute("pointcloud.edit", &json!({"cloud": id, "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1]})).unwrap();
+        assert!(kept(&s));
+        s.execute("pointcloud.color_deviation", &json!({"cloud": id, "body": "Box"})).unwrap();
+        assert!(kept(&s) && colored(&s));
+        // The reserved name holds the distances, not what was there.
+        let columns = &s.doc.point_clouds[0].complex.columns;
+        assert_eq!(columns.iter().filter(|c| c.name == DEVIATION).count(), 1);
+        assert!(columns.iter().any(|c| c.name == DEVIATION && (c.values.0[0] - 1.05).abs() < 1e-4));
+        s.execute("pointcloud.edit", &json!({"cloud": id, "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]})).unwrap();
+        assert!(kept(&s) && !colored(&s));
     }
 }

@@ -547,6 +547,21 @@ fn thickness_clipped_counts(app: &SolveApp, min_mm: f64, max_mm: Option<f64>) ->
 
 /// Compatibility placement uses the same description and renderer, never a second painter.
 /// Returns the rects the legends take, so the scale bar keeps clear of them (#375).
+/// What of the view `viewport` the panels docked at its left leave free for legends.
+pub(crate) fn free_area(app: &SolveApp, viewport: egui::Rect) -> egui::Rect {
+    let mut free = crate::shell::workspace_content(app, viewport);
+    if let Some(frame) = app.universal_panel_frame() {
+        let gap = solidcraft_theme::Tokens::get().space_8;
+        for section in &frame.layout.sections {
+            let bounds = crate::panel_runtime::egui_rect(section.outer);
+            if section.zone == solidcraft_engine::panels::Zone::Left && bounds.intersects(free) {
+                free.min.x = (bounds.right() + gap).clamp(free.left(), free.right());
+            }
+        }
+    }
+    free
+}
+
 pub(crate) fn legacy_legends(app: &SolveApp, ui: &mut egui::Ui, viewport: egui::Rect) -> Vec<egui::Rect> {
     let mut descriptions = Vec::new();
     // The Surface Types view's colours, whatever else the view shows (`inspect.surface_types`).
@@ -575,16 +590,7 @@ pub(crate) fn legacy_legends(app: &SolveApp, ui: &mut egui::Ui, viewport: egui::
             .collect();
         descriptions.push(("continuity_legend", Details { key, ..Default::default() }));
     }
-    let mut free = crate::shell::workspace_content(app, viewport);
-    if let Some(frame) = app.universal_panel_frame() {
-        let gap = solidcraft_theme::Tokens::get().space_8;
-        for section in &frame.layout.sections {
-            let bounds = crate::panel_runtime::egui_rect(section.outer);
-            if section.zone == solidcraft_engine::panels::Zone::Left && bounds.intersects(free) {
-                free.min.x = (bounds.right() + gap).clamp(free.left(), free.right());
-            }
-        }
-    }
+    let mut free = free_area(app, viewport);
     let mut placed = Vec::new();
     for (id, description) in descriptions {
         if let Some(rect) = legacy_legend(app, ui, free, id, &description) {

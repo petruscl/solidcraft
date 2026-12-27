@@ -101,6 +101,7 @@ pub use cmd::OpenSteps;
 pub use cmd::PlaneNow as AnnotationPlaneNow;
 pub use cmd::ThicknessJob;
 pub use cmd::addition;
+pub use cmd::point_cloud_body_key;
 pub use cmd::annotation_plane_now;
 pub use cmd::annotation_view_plane;
 pub use cmd::auto_operation;
@@ -1676,6 +1677,8 @@ pub struct Session {
     /// Sketch temporarily shown while editing a feature that consumes it. View state only.
     pub feature_edit_sketch: Option<u64>,
     pub selection: Vec<Sel>,
+    /// Points picked out of point clouds (`pointcloud.select`): view state only.
+    pub cloud_selection: cmd::CloudSelection,
     /// Every shown body of the design is selected: "select all" in the body scope is a *scope*
     /// rather than a list of 56,100 names. [`Session::selected_items`] resolves it where an
     /// operation needs the bodies; code that only asks whether anything is selected reads
@@ -2895,6 +2898,7 @@ impl Session {
             feature_edit_sketch: None,
             selection: Vec::new(),
             selection_all_bodies: false,
+            cloud_selection: Default::default(),
             path: None,
             source_path: None,
             ids: solidcraft_doc::ids::IdSource::from_entropy(),
@@ -6872,6 +6876,7 @@ impl Session {
             feature_edit_sketch: self.feature_edit_sketch,
             selection: self.selection.clone(),
             selection_all_bodies: self.selection_all_bodies,
+            cloud_selection: self.cloud_selection.clone(),
             path: None,
             source_path: self.path.clone().or_else(|| self.source_path.clone()),
             ids: self.ids.clone(),
@@ -7161,6 +7166,7 @@ impl Session {
             feature_edit_sketch: None,
             selection: Vec::new(),
             selection_all_bodies: false,
+            cloud_selection: Default::default(),
             path: self.path.clone(),
             source_path: self.path.clone().or_else(|| self.source_path.clone()),
             ids: self.ids.clone(),
@@ -8049,6 +8055,9 @@ impl Session {
         self.doc_generation = self.doc_generation.wrapping_add(1);
         self.history_traversals = computed.history_traversals;
         self.doc = computed.doc;
+        if computed.cloud_selection.revision != self.cloud_selection.revision {
+            self.cloud_selection = std::mem::take(&mut computed.cloud_selection);
+        }
         for change in link_reads {
             Arc::make_mut(&mut self.plugin_state.link_reads).insert(change.component);
             plugin::record_link_change(self, change.component, change.path, change.digest, true);

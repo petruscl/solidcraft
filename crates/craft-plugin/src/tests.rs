@@ -2861,3 +2861,60 @@ fn entry_review_metadata_is_optional_bounded_and_round_trips() {
     assert!(declared.get("title").is_some());
     assert!(declared.get("description").is_some());
 }
+
+#[test]
+fn cloud_pick_entries_are_flagged_commands_with_a_button() {
+    let mut value = manifest();
+    value["runtime"]["entries"] = json!([{"name":"make","input_schema":{"type":"object"}}]);
+    value["runtime"]["entries"][0]["input_schema"][CLOUD_PICK_KEY] = json!(true);
+    assert!(parse(&value).unwrap().runtime.unwrap().entries[0].picks_cloud_points());
+    for bad in [json!(false), json!("yes")] {
+        value["runtime"]["entries"][0]["input_schema"][CLOUD_PICK_KEY] = bad;
+        assert!(parse(&value).is_err());
+    }
+    value["runtime"]["entries"][0]["input_schema"] = json!({"type":"object", CLOUD_DRAG_KEY: true});
+    assert!(parse(&value).unwrap().runtime.unwrap().entries[0].drags_clouds());
+    value["runtime"]["entries"][0]["input_schema"][CLOUD_PICK_KEY] = json!(true);
+    assert!(parse(&value).is_err(), "not both");
+}
+
+#[test]
+fn a_toggle_entry_names_the_storage_key_it_shows() {
+    let mut value = manifest();
+    value["runtime"]["entries"] = json!([{"name":"make","input_schema":{"type":"object", CHECKED_STORAGE_KEY: "visible-only"}}]);
+    assert_eq!(parse(&value).unwrap().runtime.unwrap().entries[0].checked_storage_key(), Some("visible-only"));
+    for bad in [json!(true), json!(""), json!("a\nb"), json!("k".repeat(200))] {
+        value["runtime"]["entries"][0]["input_schema"][CHECKED_STORAGE_KEY] = bad.clone();
+        assert!(parse(&value).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_mode_entry_lists_entries_that_have_buttons_and_a_host_command_is_one_of_the_few() {
+    let mut value = manifest();
+    let mode = json!({"groups":[{"name":"Pairs","entries":["pick"]}],"start":"pick"});
+    value["runtime"]["entries"] = json!([
+        {"name":"make","input_schema":{"type":"object", MODE_KEY: mode}},
+        {"name":"pick","input_schema":{"type":"object", CLOUD_PICK_KEY: true}},
+    ]);
+    let entries = parse(&value).unwrap().runtime.unwrap().entries;
+    assert_eq!(entries[0].mode().unwrap().start.as_deref(), Some("pick"));
+    for bad in [
+        json!(true),
+        json!({"groups":[]}),
+        json!({"groups":[{"name":"P","entries":["absent"]}]}),
+        json!({"groups":[{"name":"P","entries":["make"]}]}),
+        json!({"groups":[{"name":"P","entries":["pick","pick"]}]}),
+        json!({"groups":[{"name":"P","entries":["pick"]}],"start":"make"}),
+        json!({"groups":[{"name":"P","entries":["pick"]}],"other":1}),
+    ] {
+        value["runtime"]["entries"][0]["input_schema"][MODE_KEY] = bad.clone();
+        assert!(parse(&value).is_err(), "{bad}");
+    }
+    value["runtime"]["entries"][0]["input_schema"] = json!({"type":"object", HOST_COMMAND_KEY: "pointcloud.export"});
+    assert_eq!(parse(&value).unwrap().runtime.unwrap().entries[0].host_command(), Some("pointcloud.export"));
+    for bad in [json!("file.save"), json!("pointcloud.delete"), json!(true)] {
+        value["runtime"]["entries"][0]["input_schema"][HOST_COMMAND_KEY] = bad.clone();
+        assert!(parse(&value).is_err(), "{bad}");
+    }
+}

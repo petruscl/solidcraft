@@ -336,6 +336,8 @@ pub struct MenuState {
     /// `ui.menu` asked to open at a point once the pointer got there, as a pen's right-click when
     /// the flag is set.
     pending: Option<(Pos2, Target, bool)>,
+    /// The workspace menu was opened from the keyboard: highlight the current workspace.
+    pub(crate) select_current: bool,
     /// An inline rename in progress.
     pub rename: Option<Rename>,
     /// The Custom Opacity card, asking for a percentage.
@@ -422,6 +424,9 @@ pub enum RenameWhat {
     Selection(String),
     Joint(u64),
     SavedSection(String),
+    PointCloud(solidcraft_engine::doc::ids::ObjectId),
+    /// Several point clouds picked in the Browser, in its order: one name, numbered.
+    PointClouds(Vec<solidcraft_engine::doc::ids::ObjectId>),
 }
 
 #[derive(Clone, Debug)]
@@ -3551,13 +3556,17 @@ pub fn toggle_visibility(app: &mut SolveApp) {
     let origin = selected_origin_names(app);
     let canvases = app.tree.picked_canvases.clone();
     let joint_origins = selected_joint_origins(app);
+    // Point clouds are picked in the Browser, not selected; the pick stays, so V shows them again.
+    let clouds = crate::browser::picked_point_clouds(app);
     let any_visible = bodies.iter().any(|b| !app.session.visibility.hidden_bodies.contains(b))
         || app.tree.picked_joints.iter().any(|j| app.session.joint_visible(*j))
         || joint_origins.iter().any(|name| app.session.joint_origin_visible(name))
         || sketches.iter().any(|s| crate::browser::sketch_visible(app, *s))
         || origin.iter().any(|o| !app.session.visibility.hidden_origin.contains(o))
-        || app.session.doc.canvases.iter().any(|c| canvases.contains(&c.id) && c.visible);
+        || app.session.doc.canvases.iter().any(|c| canvases.contains(&c.id) && c.visible)
+        || app.session.doc.point_clouds.iter().any(|c| clouds.contains(&c.id) && c.visible);
     let hide = any_visible;
+    let depth = app.session.undo.len();
     let mut joints: Vec<Value> = app.tree.picked_joints.iter().map(|id| json!(id)).collect();
     joints.extend(joint_origins.into_iter().map(|name| json!({"origin":name})));
     // One command for the picked bodies, construction items and sketches: the same step the
@@ -3573,6 +3582,13 @@ pub fn toggle_visibility(app: &mut SolveApp) {
     }
     for c in canvases {
         let _ = app.run("canvas.edit", json!({ "canvas": c, "visible": !hide }));
+    }
+    if !clouds.is_empty() {
+        for c in clouds {
+            let _ = app.run("pointcloud.edit", json!({ "cloud": c, "visible": !hide }));
+        }
+        // With clouds in the mix, one press is one undo step.
+        crate::browser::merge_cloud_undo(app, depth);
     }
 }
 
@@ -3603,6 +3619,21 @@ pub fn rename_selection(app: &mut SolveApp, at: Pos2) -> bool {
     {
         start_rename(app, RenameWhat::Joint(*j), at);
         return true;
+    }
+    // Point clouds picked in the Browser are not in the selection: with nothing else picked, F2
+    // means them, as Delete does.
+    if app.session.selection.is_empty() && app.tree.picked_components.is_empty() && app.tree.picked_canvases.is_empty() {
+        let picked = crate::browser::picked_point_clouds(app);
+        let clouds: Vec<_> = app.session.doc.point_clouds.iter().map(|c| c.id).filter(|id| picked.contains(id)).collect();
+        if !clouds.is_empty() {
+            let what = match clouds.as_slice() {
+                [one] => RenameWhat::PointCloud(*one),
+                _ => RenameWhat::PointClouds(clouds),
+            };
+            start_rename(app, what, at);
+            app.tree.cloud_rename_inline = true;
+            return true;
+        }
     }
     let what = match (app.session.selection.as_slice(), app.tree.picked_components.as_slice(), app.tree.picked_canvases.as_slice()) {
         ([Sel::Body { name }], [], []) => RenameWhat::Body(name.clone()),
@@ -3648,6 +3679,10 @@ pub fn start_rename(app: &mut SolveApp, what: RenameWhat, at: Pos2) {
         RenameWhat::View(v) => v.clone(),
         RenameWhat::Selection(v) => v.clone(),
         RenameWhat::SavedSection(s) => s.clone(),
+        RenameWhat::PointCloud(c) => doc.point_clouds.iter().find(|x| x.id == *c).map(|x| x.name.clone()).unwrap_or_default(),
+        RenameWhat::PointClouds(list) => {
+            doc.point_clouds.iter().find(|x| list.first() == Some(&x.id)).map(|x| x.name.clone()).unwrap_or_default()
+        }
         RenameWhat::Joint(j) => doc.assembly.joints.iter().find(|x| x.id == *j).map(|x| x.name.clone()).unwrap_or_default(),
     };
     app.menu.rename = Some(Rename { what, text, at, focused: false, inline: false, inline_id: None, session: app.session.uid });
@@ -3693,6 +3728,8 @@ pub(crate) fn commit_rename(app: &mut SolveApp, r: &Rename) -> Result<(), String
             }
             renamed
         }
+        RenameWhat::PointCloud(c) => app.run("pointcloud.edit", json!({ "cloud": c, "name": name })).map(|_| ()),
+        RenameWhat::PointClouds(list) => crate::browser::rename_point_clouds(app, list, &name),
         RenameWhat::Selection(v) => app.run("named_selection.rename", json!({ "selection": v, "name": name })).map(|_| ()),
         RenameWhat::SavedSection(s) => app.run("inspect.section.rename", json!({ "section": s, "name": name })).map(|_| ()),
         RenameWhat::Joint(j) => app.run("joint.edit", json!({ "joint": j, "name": name })).map(|_| ()),
@@ -4281,6 +4318,10 @@ fn show_menu(app: &mut SolveApp, ctx: &egui::Context) {
     }
     if target == Target::Workspace {
         list = workspace_rows(list);
+        if std::mem::take(&mut app.menu.select_current) {
+            let current = list.iter().position(|item| item.shortcut == "current");
+            Menu::show_cursor(ctx, egui::Id::unique("sc_context_menu"), 0, current);
+        }
     }
     let pointer = ctx.pointer_hover_pos();
     let just_opened = !std::mem::replace(&mut app.menu.shown, true);

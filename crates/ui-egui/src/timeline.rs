@@ -1273,7 +1273,7 @@ pub(crate) fn tick_open_rebuild(app: &mut SolveApp, ctx: &egui::Context) {
     app.session.begin_recheck();
     let wake = ctx.clone();
     app.session.on_recheck_end(std::sync::Arc::new(move || wake.request_repaint()));
-    let said = app.session.settle_recheck(false);
+    let said = crate::plugin_rebuild_wait::take(app);
     if !said.is_empty() {
         app.set_status(said.join(" "), false);
         app.status_use_rebuilt = rebuilt_to_use(app);

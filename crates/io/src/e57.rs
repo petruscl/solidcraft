@@ -198,6 +198,10 @@ fn element(e: &quick_xml::events::BytesStart) -> Node {
     Node { name, attrs, ..Node::default() }
 }
 
+#[path = "e57_write.rs"]
+mod write;
+pub(crate) use write::write_e57;
+
 /// Read the XML part into its elements.
 fn parse_xml(text: &str) -> Result<Node> {
     use quick_xml::events::Event;
@@ -491,6 +495,7 @@ struct Roles {
     color_invalid: Option<usize>,
     intensity: Option<usize>,
     intensity_invalid: Option<usize>,
+    normal: Option<[usize; 3]>,
 }
 
 impl Roles {
@@ -515,10 +520,15 @@ impl Roles {
             color_invalid: at("isColorInvalid"),
             intensity: at("intensity"),
             intensity_invalid: at("isIntensityInvalid"),
+            normal: match [at("normalX"), at("normalY"), at("normalZ")] {
+                [Some(x), Some(y), Some(z)] => Some([x, y, z]),
+                _ => None,
+            },
         };
         // A field the points need must be a number; the others may be anything.
         let mut used: Vec<usize> = roles.position.into_iter().chain(roles.color.into_iter().flatten()).collect();
         used.extend([roles.invalid, roles.color_invalid, roles.intensity, roles.intensity_invalid].into_iter().flatten());
+        used.extend(roles.normal.into_iter().flatten());
         if let Some(f) = used.iter().filter_map(|i| fields.get(*i)).find(|f| f.kind == Kind::Other) {
             return Err(self::invalid(format!("the field `{}` is not a number", short(&f.name))));
         }
@@ -589,6 +599,14 @@ impl<'s, 'a> Points<'s, 'a> {
         Ok(Some(rgb))
     }
 
+    /// The next point's normal in the cloud, turned by the scan's pose.
+    fn normal(&mut self) -> Result<Option<[f32; 3]>> {
+        let Some([a, b, c]) = self.roles.normal else { return Ok(None) };
+        let v = [self.value(a)?, self.value(b)?, self.value(c)?];
+        let m = &self.scan.rotation;
+        Ok(Some([0, 1, 2].map(|i| (m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]) as f32)))
+    }
+
     fn intensity(&mut self) -> Result<Option<f32>> {
         let Some(f) = self.roles.intensity else { return Ok(None) };
         let v = self.value(f)? as f32;
@@ -649,16 +667,20 @@ pub(crate) fn read_e57_cloud(bytes: &[u8], max_points: usize) -> Result<PlyCloud
         skipped: 0,
     };
     let mut intensities: Vec<f32> = Vec::new();
+    let has_normals = roles.iter().any(|r| r.normal.is_some());
+    let mut normals: [Vec<f32>; 3] = Default::default();
     let mut seen = 0u64;
     for (s, r) in scans.iter().zip(&roles) {
         let mut used = position_fields(r);
         used.extend(r.color.into_iter().flatten().chain(r.color_invalid).chain(r.intensity).chain(r.intensity_invalid));
+        used.extend(r.normal.into_iter().flatten());
         let mut points = Points::new(s, r, &used);
         for _ in 0..s.records {
             // Every field of a point is read, kept or not, so the next point starts in the right place.
             let p = points.position()?;
             let rgb = points.color()?;
             let level = points.intensity()?;
+            let normal = points.normal()?;
             let Some(p) = p else {
                 out.skipped += 1;
                 continue;
@@ -674,12 +696,23 @@ pub(crate) fn read_e57_cloud(bytes: &[u8], max_points: usize) -> Result<PlyCloud
             if intensity {
                 intensities.push(level.unwrap_or(f32::NAN));
             }
+            if has_normals {
+                // A scan without normals among scans with them gives its points none (zero).
+                for (all, v) in normals.iter_mut().zip(normal.unwrap_or_default()) {
+                    all.push(v);
+                }
+            }
         }
     }
     if intensity {
         let integer = scans.iter().zip(&roles).all(|(s, r)| r.intensity.and_then(|i| s.fields.get(i)).is_some_and(Field::integer));
         let column = Column { name: "intensity".into(), on: On::Point, integer, values: Floats(intensities.into()) };
         out.complex = Complex { columns: vec![column], ..Complex::default() };
+    }
+    if has_normals {
+        for (name, values) in ["nx", "ny", "nz"].into_iter().zip(normals) {
+            out.complex.columns.push(Column { name: name.into(), on: On::Point, integer: false, values: Floats(values.into()) });
+        }
     }
     Ok(out)
 }

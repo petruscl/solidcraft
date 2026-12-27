@@ -5,24 +5,54 @@ use serde_json::Value;
 use solidcraft_doc::Mat;
 use solidcraft_doc::ids::ObjectId;
 use solidcraft_doc::point_cloud::{
-    ColorBy, Colors, Complex, Filter, Keep, MAX_COORD, MAX_FILTERS, MAX_NAMES, MAX_POINTS, POINT_SIZE, PointCloud, Points, UNITS, Up, unit_scale,
+    ColorBy, Colors, Column, Complex, Filter, Floats, Keep, NORMAL_NAMES, On, MAX_COORD, MAX_FILTERS, MAX_NAMES, MAX_POINTS, POINT_SIZE, PointCloud, Points, UNITS, Up, unit_scale,
 };
 
 use super::CommandSpec;
+
+#[path = "point_cloud_select.rs"]
+mod select_points;
+#[path = "point_cloud_export.rs"]
+mod export_points;
+#[path = "point_cloud_restore.rs"]
+mod restore_points;
+#[path = "point_cloud_merge.rs"]
+mod merge_points;
+#[path = "point_cloud_trim.rs"]
+mod trim_points;
 use crate::params::{bad, bool_, str_};
 use crate::schema::point_cloud::{
-    PointCloudDeleteParams, PointCloudDeleteResult, PointCloudEditParams, PointCloudEditResult, PointCloudFilter, PointCloudFilterKeeps,
-    PointCloudInfo, PointCloudInsertParams, PointCloudInsertResult, PointCloudListParams, PointCloudListResult, PointCloudProperty,
-    PointCloudReloadParams, PointCloudReloadResult,
+    PointCloudApplySelectionParams, PointCloudApplySelectionResult, PointCloudDeleteParams, PointCloudDeleteResult, PointCloudDenoiseParams,
+    PointCloudEditParams, PointCloudEditResult, PointCloudExportParams, PointCloudExportResult, PointCloudRestoreParams, PointCloudRestoreResult, PointCloudFilter, PointCloudFilterKeeps, PointCloudInfo, PointCloudInsertParams,
+    PointCloudInsertResult, PointCloudListParams, PointCloudListResult, PointCloudMergeParams, PointCloudMergeResult, PointCloudProperty,
+    PointCloudReloadParams, PointCloudReloadResult, PointCloudSampleParams, PointCloudSampleResult, PointCloudSelectParams, PointCloudSelectResult,
+    PointCloudTrimParams, PointCloudTrimResult,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
+pub use select_points::{CloudSelected, CloudSelection};
 
 const INSERT_CONTRACT: TypedContract<PointCloudInsertParams> = TypedContract::new();
 const EDIT_CONTRACT: TypedContract<PointCloudEditParams> = TypedContract::new();
 const RELOAD_CONTRACT: TypedContract<PointCloudReloadParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<PointCloudDeleteParams> = TypedContract::new();
 const LIST_CONTRACT: TypedContract<PointCloudListParams> = TypedContract::new();
+const SAMPLE_CONTRACT: TypedContract<PointCloudSampleParams> = TypedContract::new();
+
+const TRIM_CONTRACT: TypedContract<PointCloudTrimParams> = TypedContract::new();
+const DENOISE_CONTRACT: TypedContract<PointCloudDenoiseParams> = TypedContract::new();
+
+const MERGE_CONTRACT: TypedContract<PointCloudMergeParams> = TypedContract::new();
+const EXPORT_CONTRACT: TypedContract<PointCloudExportParams> = TypedContract::new();
+const RESTORE_CONTRACT: TypedContract<PointCloudRestoreParams> = TypedContract::new();
+const SELECT_CONTRACT: TypedContract<PointCloudSelectParams> = TypedContract::new();
+const APPLY_CONTRACT: TypedContract<PointCloudApplySelectionParams> = TypedContract::new();
+
+/// The most corners of a `pointcloud.trim` outline.
+const MAX_OUTLINE: usize = 2000;
+
+/// The most points one `pointcloud.sample` returns: its reply fits a plugin's 1 MiB JSON limit.
+const MAX_SAMPLE: usize = 10_000;
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("pointcloud.insert", "Insert Point Cloud", crate::checked!("pointcloud.insert", insert)).begins_edit()
@@ -36,6 +66,11 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&EDIT_CONTRACT)
         .output(output_schema_for::<PointCloudEditResult>)
         .params("cloud: id or name; name?; visible?; point_size?: pixels (0.5…16); color_by?: file|single|height or a property's name (the file's colours, the default; one colour; a ramp by height, blue low to red high; or by any property of the file, a ramp over its values or a palette for whole numbers); color?: [r, g, b] 0…1 (the single colour; given alone it sets color_by single, null sets color_by file); color_range?: [low, high] the ramp runs between (design Z in mm by height), or null for the automatic range (by height all but the lowest and highest 2 % of the points; by a property the values it takes over what the filters keep); height_range?: the same as color_range; units?: mm|cm|m|in|ft (the file's length unit: the points are scaled from the unit they came in as); up?: z|y (the file's up axis: the points are turned from the one they came in with, in the cloud's own frame, so its placement is kept); matrix?: [12 or 16 numbers] (where the cloud sits: a rigid row-major 3x4 or 4x4 matrix, as occurrence.move takes it); tolerance?; filters?: [{property, range: [low, high]} or {property, values: [whole numbers]} for a property with named values], or null (only what every filter keeps is shown) → cloud"),
+    CommandSpec::new("pointcloud.restore", "Restore Cloud Placements", crate::checked!("pointcloud.restore", restore_points::restore))
+        .icon("undo")
+        .contract(&RESTORE_CONTRACT)
+        .output(output_schema_for::<PointCloudRestoreResult>)
+        .params("checkpoint: id from the session's checkpoints (every point cloud that moved since then goes back where it was, with the colours by deviation the move removed; everything else stays; one undo step) → restored: cloud names"),
     CommandSpec::new("pointcloud.reload", "Reload Point Cloud", crate::checked!("pointcloud.reload", reload))
         .icon("import")
         .contract(&RELOAD_CONTRACT)
@@ -46,6 +81,46 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&DELETE_CONTRACT)
         .output(output_schema_for::<PointCloudDeleteResult>)
         .params("cloud: id or name → deleted"),
+    CommandSpec::new("pointcloud.trim", "Erase Cloud Points", crate::checked!("pointcloud.trim", trim))
+        .icon("delete")
+        .contract(&TRIM_CONTRACT)
+        .output(output_schema_for::<PointCloudTrimResult>)
+        .params("cloud: id or name; view: [16 numbers] (row-major 4x4 view-projection, design mm to normalized device coordinates); polygon: [[x,y], …] 3…2000 corners in those coordinates; keep?: bool (keep what is inside instead of erasing it); into?: name (the points inside move to a new cloud of that name; not with keep) → cloud, removed, points, new_cloud?"),
+    CommandSpec::new("pointcloud.export", "Export Point Clouds", crate::checked!("pointcloud.export", export_points::export))
+        .icon("export")
+        .noundo()
+        .contract(&EXPORT_CONTRACT)
+        .output(output_schema_for::<PointCloudExportResult>)
+        .params("path: the file to write, its extension picking the format: .ply, .e57, .pcd, .xyz, .pts or .asc; clouds?: [id or name, …] (default: every visible cloud); separate?: bool (one file per cloud, named path-cloud.ext; default false); units?: mm|cm|m|in|ft (default mm; an E57 file is always in m); overwrite?: bool (replace files that are already there; default false) → files: [{path, clouds, points}], units, not_stored: the shown points, where they sit in the design, with normals, colors and intensity where the format holds them; not_stored says what it does not hold; text?: bool (a .ply file written as text, format ascii; default false: binary)"),
+    CommandSpec::new("pointcloud.merge", "Merge Point Clouds", crate::checked!("pointcloud.merge", merge))
+        .icon("copy")
+        .contract(&MERGE_CONTRACT)
+        .output(output_schema_for::<PointCloudMergeResult>)
+        .params("clouds: [id or name, …] two or more; name?, keep_originals? (default true) → cloud, points, discarded, originals_kept: a new cloud of their shown points where they sit in the design, with the colors and point properties all of them have (normals turned by each placement, deviation colorings left out); `discarded` lists what was lost; the originals are hidden, or removed with keep_originals false"),
+    CommandSpec::new("pointcloud.select", "Select Cloud Points", crate::checked!("pointcloud.select", select))
+        .icon("select")
+        .noundo()
+        .doc_only()
+        .contract(&SELECT_CONTRACT)
+        .output(output_schema_for::<PointCloudSelectResult>)
+        .params("either view: [16 numbers] and polygon: [[x,y], …] 3…2000 corners (as pointcloud.trim takes them), or box: [[x,y,z], [x,y,z]] in the design (mm), or clear: true; with none, the selection is only reported. clouds?: [id or name] (default: every shown cloud); op?: replace|add|subtract (default replace); visible_only?: bool (with view: only the points of the front surface, nothing behind it) → selected, clouds: [{cloud, selected}]. The selection is highlighted in the view, is not saved and takes no undo step"),
+    CommandSpec::new("pointcloud.apply_selection", "Apply Point Selection", crate::checked!("pointcloud.apply_selection", apply_selection))
+        .icon("delete")
+        .contract(&APPLY_CONTRACT)
+        .output(output_schema_for::<PointCloudApplySelectionResult>)
+        .params("action: erase|keep|split (erase the selected points, erase all the others of the clouds that have some selected, or move them to a new cloud of each) → points (how many were selected), new_clouds: [ids]; one undo step"),
+    CommandSpec::new("pointcloud.denoise", "Remove Cloud Noise", crate::checked!("pointcloud.denoise", denoise))
+        .icon("delete")
+        .contract(&DENOISE_CONTRACT)
+        .output(output_schema_for::<PointCloudTrimResult>)
+        .params("cloud: id or name; neighbors?: 4…64 (default 16); sigma?: 0.5…10 (default 2): erases the points whose mean distance to their nearest neighbors is over the cloud's mean by more than sigma standard deviations → cloud, removed, points"),
+    CommandSpec::new("pointcloud.sample", "Sample Point Cloud", crate::checked!("pointcloud.sample", sample))
+        .icon("list")
+        .noundo()
+        .doc_only()
+        .contract(&SAMPLE_CONTRACT)
+        .output(output_schema_for::<PointCloudSampleResult>)
+        .params("cloud: id or name; max?: most points returned (1…10000, default 5000) → cloud, kept (points the filters keep), points: [[x,y,z]] in the design (mm), spread evenly over the kept points"),
     CommandSpec::new("pointcloud.list", "Point Clouds", crate::checked!("pointcloud.list", list))
         .icon("list")
         .noundo()
@@ -226,6 +301,330 @@ fn bounds(c: &PointCloud) -> Option<[[f64; 3]; 2]> {
     Some([a, b])
 }
 
+/// The cloud at `i`, when its points can be taken out one by one.
+fn loose(s: &Session, i: usize, cmd: &str) -> Result<PointCloud> {
+    let c = s.doc.point_clouds.get(i).ok_or_else(|| bad(cmd, "point cloud"))?;
+    if !c.complex.segments.is_empty() || !c.complex.triangles.is_empty() {
+        return Err(bad(cmd, "a cloud with segments or triangles keeps all its points"));
+    }
+    Ok(c.clone())
+}
+
+/// Writes the cloud at `i` back with only the points `keep` marks.
+fn keep_points(s: &mut Session, i: usize, mut c: PointCloud, keep: &[bool], cmd: &str) -> Result<Value> {
+    let removed = keep.iter().filter(|k| !**k).count();
+    if removed == c.len() {
+        return Err(bad(cmd, "that would erase every point; delete the cloud instead"));
+    }
+    let id = c.id;
+    if removed > 0 {
+        trim_points::retain(&mut c, keep);
+        c.check()?;
+        let slot = s.doc_mut().point_clouds.get_mut(i).ok_or_else(|| bad(cmd, "point cloud"))?;
+        *slot = c.clone();
+    }
+    let result = PointCloudTrimResult { cloud: id, removed, points: c.len(), new_cloud: None, param_warnings: Vec::new() };
+    serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+fn trim(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "pointcloud.trim";
+    let i = find(s, p, cmd)?;
+    let view: [f64; 16] = p
+        .get("view")
+        .and_then(|v| serde_json::from_value::<Vec<f64>>(v.clone()).ok())
+        .and_then(|v| v.try_into().ok())
+        .filter(|v: &[f64; 16]| v.iter().all(|x| x.is_finite()))
+        .ok_or_else(|| bad(cmd, "`view` must be 16 finite numbers"))?;
+    let outline: Vec<[f64; 2]> = p
+        .get("polygon")
+        .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok())
+        .filter(|o| (3..=MAX_OUTLINE).contains(&o.len()) && o.iter().flatten().all(|x| x.is_finite()))
+        .ok_or_else(|| bad(cmd, format!("`polygon` must be 3 to {MAX_OUTLINE} corners [x, y]")))?;
+    let keep_inside = bool_(p, "keep").unwrap_or(false);
+    let c = loose(s, i, cmd)?;
+    let filter = c.point_filter();
+    // Only the points shown can be taken: a filtered-out one was not there to be drawn around.
+    let keep: Vec<bool> = (0..c.len())
+        .map(|k| {
+            c.world_point(k).filter(|w| filter.keeps(k, *w)).is_none_or(|w| {
+                let within = trim_points::project(&view, [w.x, w.y, w.z]).is_some_and(|at| trim_points::inside(&outline, at));
+                within == keep_inside
+            })
+        })
+        .collect();
+    drop(filter);
+    let Some(name) = str_(p, "into").map(str::trim).filter(|n| !n.is_empty()) else { return keep_points(s, i, c, &keep, cmd) };
+    if keep_inside {
+        return Err(bad(cmd, "`into` moves what is inside to a new cloud; leave `keep` out"));
+    }
+    split(s, i, c, &keep, name, cmd)
+}
+
+/// A name no cloud of the design has: `wanted`, else `wanted (2)` and on.
+fn free_name(s: &Session, wanted: &str) -> String {
+    let taken = |n: &str| s.doc.point_clouds.iter().any(|c| c.name == n);
+    if !taken(wanted) {
+        return wanted.into();
+    }
+    (2..=s.doc.point_clouds.len() + 2).map(|k| format!("{wanted} ({k})")).find(|n| !taken(n)).unwrap_or_else(|| wanted.into())
+}
+
+/// Moves the points `keep` leaves out into a new cloud named `name`.
+fn split(s: &mut Session, i: usize, mut c: PointCloud, keep: &[bool], name: &str, cmd: &str) -> Result<Value> {
+    let out: Vec<bool> = keep.iter().map(|k| !k).collect();
+    let moved = out.iter().filter(|k| **k).count();
+    // An outline that misses this cloud moves nothing; one around all of it would leave it empty.
+    if moved == 0 {
+        return keep_points(s, i, c, keep, cmd);
+    }
+    if moved == c.len() {
+        return Err(bad(cmd, "draw around part of the cloud, not all of it"));
+    }
+    let mut part = c.clone();
+    trim_points::retain(&mut part, &out);
+    part.name = free_name(s, name);
+    // Its points are part of the file: reading it again would bring the whole cloud.
+    part.source = String::new();
+    part.check()?;
+    trim_points::retain(&mut c, keep);
+    c.check()?;
+    let doc = s.doc_mut();
+    part.id = doc.new_object_id()?;
+    let (id, new_cloud, points) = (c.id, part.id, c.len());
+    *doc.point_clouds.get_mut(i).ok_or_else(|| bad(cmd, "point cloud"))? = c;
+    doc.point_clouds.push(part);
+    let result = PointCloudTrimResult { cloud: id, removed: moved, points, new_cloud: Some(new_cloud), param_warnings: Vec::new() };
+    serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+fn merge(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "pointcloud.merge";
+    let wanted = p.get("clouds").and_then(Value::as_array).filter(|a| a.len() >= 2).ok_or_else(|| bad(cmd, "`clouds` must name two or more"))?;
+    let mut from: Vec<usize> = Vec::new();
+    for cloud in wanted {
+        let i = find(s, &serde_json::json!({ "cloud": cloud }), cmd)?;
+        if from.contains(&i) {
+            return Err(bad(cmd, "a cloud is named twice"));
+        }
+        from.push(i);
+    }
+    let parts: Vec<&PointCloud> = from.iter().filter_map(|&i| s.doc.point_clouds.get(i)).collect();
+    if parts.iter().any(|c| !c.complex.segments.is_empty() || !c.complex.triangles.is_empty()) {
+        return Err(bad(cmd, "a cloud with segments or triangles cannot be merged"));
+    }
+    let merge_points::Shared { columns, names, normals, mut discarded } = merge_points::shared(&parts);
+    let colored = parts.iter().all(|c| !c.colors.is_empty());
+    if !colored && parts.iter().any(|c| !c.colors.is_empty()) {
+        discarded.insert(0, "colors".to_string());
+    }
+    let (mut points, mut colors): (Vec<f32>, Vec<u8>) = (Vec::new(), Vec::new());
+    let mut values: Vec<Vec<f32>> = vec![Vec::new(); columns.len()];
+    let mut turned: [Vec<f32>; 3] = Default::default();
+    let mut origin = None;
+    for c in &parts {
+        // Every point, filtered or not: a filter only hides, and the sources may be removed.
+        let own: Vec<Option<&[f32]>> = columns.iter().map(|k| c.complex.column(&k.name, On::Point).map(|c| &*c.values.0)).collect();
+        for k in 0..c.len() {
+            let Some(w) = c.world_point(k) else { continue };
+            if points.len() / 3 >= MAX_POINTS {
+                return Err(bad(cmd, format!("more than {MAX_POINTS} points")));
+            }
+            let at = w - *origin.get_or_insert(w);
+            points.extend([at.x as f32, at.y as f32, at.z as f32]);
+            if colored {
+                colors.extend(c.colors.get(k).unwrap_or_default());
+            }
+            for (all, own) in values.iter_mut().zip(&own) {
+                all.push(own.and_then(|v| v.get(k)).copied().unwrap_or(0.0));
+            }
+            if normals {
+                // The new cloud sits at the identity, so a normal is stored as it lies in the design.
+                let n = c.world_normal(k).unwrap_or(cad_values::Vec3::ZERO);
+                for (all, v) in turned.iter_mut().zip([n.x, n.y, n.z]) {
+                    all.push(v as f32);
+                }
+            }
+        }
+    }
+    let (Some(origin), Some(first)) = (origin, parts.first()) else { return Err(bad(cmd, "the clouds have no points")) };
+    if parts.iter().any(|c| !c.complex.segments.0.is_empty() || !c.complex.triangles.0.is_empty()) {
+        discarded.push("segments and triangles".to_string());
+    }
+    let mut all: Vec<Column> = Vec::new();
+    if normals {
+        for (name, v) in NORMAL_NAMES[0].iter().zip(turned) {
+            all.push(Column { name: (*name).to_string(), on: On::Point, integer: false, values: Floats(v.into()) });
+        }
+    }
+    all.extend(columns.into_iter().zip(values).map(|(k, v)| Column { values: Floats(v.into()), ..k }));
+    let name = free_name(s, str_(p, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Merged"));
+    let total = points.len() / 3;
+    let mut cloud = PointCloud {
+        id: ObjectId::NIL,
+        name,
+        file: String::new(),
+        origin,
+        points: Points::new(points.into()),
+        colors: Colors(colors.into()),
+        source_points: total as u64,
+        units: first.units.clone(),
+        up: Up::Z,
+        transform: solidcraft_doc::IDENTITY,
+        point_size: first.point_size,
+        color_by: ColorBy::File,
+        color: None,
+        height_range: None,
+        visible: true,
+        complex: Complex { columns: all, names, ..Complex::default() },
+        color_property: None,
+        filters: Vec::new(),
+        source: String::new(),
+        max_points: None,
+    };
+    cloud.check()?;
+    let doc = s.doc_mut();
+    cloud.id = doc.new_object_id()?;
+    let originals_kept = bool_(p, "keep_originals").unwrap_or(true);
+    let ids: Vec<ObjectId> = from.iter().filter_map(|&i| doc.point_clouds.get(i)).map(|c| c.id).collect();
+    if originals_kept {
+        for c in doc.point_clouds.iter_mut().filter(|c| ids.contains(&c.id)) {
+            c.visible = false;
+        }
+    } else {
+        doc.point_clouds.retain(|c| !ids.contains(&c.id));
+    }
+    let result = PointCloudMergeResult { cloud: cloud.id, points: total, discarded, originals_kept, param_warnings: Vec::new() };
+    doc.point_clouds.push(cloud);
+    serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+fn select(s: &mut Session, p: &Value) -> Result<Value> {
+    use select_points::{Area, Op};
+    let cmd = "pointcloud.select";
+    if bool_(p, "clear").unwrap_or(false) {
+        s.cloud_selection.clear();
+        return Ok(select_points::report(&s.cloud_selection, &s.doc.point_clouds));
+    }
+    let given = |key: &str| p.get(key).filter(|v| !v.is_null());
+    let area = match (given("view"), given("polygon"), given("box")) {
+        (None, None, None) => return Ok(select_points::report(&s.cloud_selection, &s.doc.point_clouds)),
+        (None, None, Some(corners)) => {
+            let [a, b] = serde_json::from_value::<[[f64; 3]; 2]>(corners.clone())
+                .ok()
+                .filter(|c| c.iter().flatten().all(|x| x.is_finite()))
+                .ok_or_else(|| bad(cmd, "`box` must be two corners [x, y, z]"))?;
+            Area::Box { low: std::array::from_fn(|k| a[k].min(b[k])), high: std::array::from_fn(|k| a[k].max(b[k])) }
+        }
+        (Some(view), Some(polygon), None) => {
+            let view: [f64; 16] = serde_json::from_value::<Vec<f64>>(view.clone())
+                .ok()
+                .and_then(|v| v.try_into().ok())
+                .filter(|v: &[f64; 16]| v.iter().all(|x| x.is_finite()))
+                .ok_or_else(|| bad(cmd, "`view` must be 16 finite numbers"))?;
+            let outline = serde_json::from_value::<Vec<[f64; 2]>>(polygon.clone())
+                .ok()
+                .filter(|o| (3..=MAX_OUTLINE).contains(&o.len()) && o.iter().flatten().all(|x| x.is_finite()))
+                .ok_or_else(|| bad(cmd, format!("`polygon` must be 3 to {MAX_OUTLINE} corners [x, y]")))?;
+            Area::Outline { view, outline }
+        }
+        _ => return Err(bad(cmd, "give `view` with `polygon`, or `box`")),
+    };
+    let op = match str_(p, "op").unwrap_or("replace") {
+        "replace" => Op::Replace,
+        "add" => Op::Add,
+        "subtract" => Op::Subtract,
+        _ => return Err(bad(cmd, "`op` must be replace, add or subtract")),
+    };
+    let shown: Vec<usize> = (0..s.doc.point_clouds.len()).filter(|&i| s.doc.point_clouds.get(i).is_some_and(|c| c.visible)).collect();
+    let targets = match given("clouds") {
+        None => shown.clone(),
+        Some(v) => {
+            let wanted = v.as_array().ok_or_else(|| bad(cmd, "`clouds` must be a list"))?;
+            wanted.iter().map(|cloud| find(s, &serde_json::json!({ "cloud": cloud }), cmd)).collect::<Result<Vec<_>>>()?
+        }
+    };
+    let doc = s.doc.clone();
+    let pick = |ids: &[usize]| ids.iter().filter_map(|&i| doc.point_clouds.get(i)).collect::<Vec<_>>();
+    let occluders = pick(&shown);
+    let visible_only = bool_(p, "visible_only").unwrap_or(false);
+    select_points::pick(&mut s.cloud_selection, &pick(&targets), &area, op, visible_only.then_some(&occluders[..]));
+    Ok(select_points::report(&s.cloud_selection, &doc.point_clouds))
+}
+
+fn apply_selection(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "pointcloud.apply_selection";
+    let action =
+        str_(p, "action").filter(|a| matches!(*a, "erase" | "keep" | "split")).ok_or_else(|| bad(cmd, "`action` must be erase, keep or split"))?;
+    let picked: Vec<(ObjectId, Vec<bool>, usize)> =
+        s.doc.point_clouds.iter().filter_map(|c| s.cloud_selection.of(c)).map(|p| (p.cloud, p.marked.clone(), p.count)).collect();
+    if picked.is_empty() {
+        return Err(bad(cmd, "select points first"));
+    }
+    let points: usize = picked.iter().map(|p| p.2).sum();
+    let mut new_clouds = Vec::new();
+    for (id, marked, _) in picked {
+        let i = find(s, &serde_json::json!({ "cloud": id }), cmd)?;
+        let c = loose(s, i, cmd)?;
+        let others: Vec<bool> = marked.iter().map(|m| !m).collect();
+        match action {
+            "erase" => {
+                keep_points(s, i, c, &others, cmd)?;
+            }
+            "keep" => {
+                keep_points(s, i, c, &marked, cmd)?;
+            }
+            _ => {
+                let name = format!("{} part", c.name.chars().take(60).collect::<String>());
+                let made = split(s, i, c, &others, &name, cmd)?;
+                new_clouds.extend(made.get("new_cloud").cloned());
+            }
+        }
+    }
+    s.cloud_selection.clear();
+    Ok(serde_json::json!({"points": points, "new_clouds": new_clouds}))
+}
+
+fn denoise(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "pointcloud.denoise";
+    let i = find(s, p, cmd)?;
+    let neighbors = match p.get("neighbors") {
+        None | Some(Value::Null) => 16,
+        Some(v) => v.as_u64().filter(|n| (4..=64).contains(n)).ok_or_else(|| bad(cmd, "`neighbors` must be a whole number from 4 to 64"))?,
+    };
+    let sigma = match p.get("sigma") {
+        None | Some(Value::Null) => 2.0,
+        Some(v) => v.as_f64().filter(|n| (0.5..=10.0).contains(n)).ok_or_else(|| bad(cmd, "`sigma` must be from 0.5 to 10"))?,
+    };
+    let c = loose(s, i, cmd)?;
+    let points: Vec<[f32; 3]> = c.points.iter().collect();
+    let keep = usize::try_from(neighbors)
+        .ok()
+        .and_then(|n| trim_points::steady(&points, n, sigma))
+        .ok_or_else(|| bad(cmd, "too few points to tell noise from the scan"))?;
+    keep_points(s, i, c, &keep, cmd)
+}
+
+fn sample(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "pointcloud.sample";
+    let i = find(s, p, cmd)?;
+    let max = match p.get("max") {
+        None | Some(Value::Null) => MAX_SAMPLE / 2,
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| (1..=MAX_SAMPLE).contains(n))
+            .ok_or_else(|| bad(cmd, format!("`max` must be a whole number from 1 to {MAX_SAMPLE}")))?,
+    };
+    let c = s.doc.point_clouds.get(i).ok_or_else(|| bad(cmd, "point cloud"))?;
+    let filter = c.point_filter();
+    let kept: Vec<usize> = (0..c.len()).filter(|&k| c.world_point(k).is_some_and(|w| filter.keeps(k, w))).collect();
+    let n = kept.len().min(max);
+    let points = (0..n).filter_map(|k| kept.get(k * kept.len() / n)).filter_map(|&k| c.world_point(k)).map(|w| [w.x, w.y, w.z]).collect();
+    let result = PointCloudSampleResult { cloud: c.id, kept: kept.len(), points, param_warnings: Vec::new() };
+    serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
+}
+
 fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "pointcloud.insert";
     let path = str_(p, "path").filter(|x| !x.trim().is_empty() && x.len() < 4096).ok_or_else(|| bad(cmd, "`path` is required"))?;
@@ -316,6 +715,9 @@ pub(super) fn find(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
     s.doc.point_clouds.iter().position(|c| c.id.to_string() == key || c.name == key).ok_or_else(|| bad(cmd, format!("no point cloud `{key}`")))
 }
 
+/// Placements closer than this are the same one, written again.
+const SAME_PLACEMENT: f64 = 1e-9;
+
 fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "pointcloud.edit";
     let i = find(s, p, cmd)?;
@@ -335,6 +737,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, format!("another point cloud is named `{n}`")));
     }
     let mut c = s.doc.point_clouds.get(i).cloned().ok_or_else(|| bad(cmd, "point cloud"))?;
+    let placed = (c.transform, c.units.clone(), c.up);
     if let Some((unit, k)) = units {
         // The points came in as `c.units`: scale them to what they are in `unit`.
         let from = unit_scale(&c.units).unwrap_or(1.0);
@@ -351,6 +754,11 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(m) = placement {
         c.transform = m;
     }
+    // Distances to a body are of where the points were: a cloud that moved loses them.
+    let moved = c.units != placed.1
+        || c.up != placed.2
+        || c.transform.iter().flatten().zip(placed.0.iter().flatten()).any(|(a, b)| (a - b).abs() > SAME_PLACEMENT);
+    let deviation_removed = moved && super::point_cloud_deviation::clear_deviation_colors(&mut c);
     if let Some(v) = size {
         c.point_size = v;
     }
@@ -370,7 +778,8 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     let id = c.id;
     let slot = s.doc_mut().point_clouds.get_mut(i).ok_or_else(|| bad(cmd, "point cloud"))?;
     *slot = c;
-    serde_json::to_value(PointCloudEditResult { cloud: id, param_warnings: Vec::new() }).map_err(|e| EngineError::Other(e.to_string()))
+    serde_json::to_value(PointCloudEditResult { cloud: id, deviation_removed, param_warnings: Vec::new() })
+        .map_err(|e| EngineError::Other(e.to_string()))
 }
 
 /// The most points a reload keeps: the limit the cloud was read under. A read is a function of
@@ -530,6 +939,100 @@ mod tests {
     }
 
     #[test]
+    fn erase_split_and_merge_points_and_undo_them() {
+        let d = dir("trim");
+        let points: Vec<[f32; 3]> = (0..10).map(|i| [i as f32 * 0.1, 0.0, 0.0]).collect();
+        let mut s = Session::default();
+        s.execute("pointcloud.insert", &json!({"path": ply(&d, "scan.ply", &points, true), "units": "mm", "center": false})).unwrap();
+        let id = s.doc.point_clouds[0].id;
+        // The identity view: design x and y are the screen's.
+        let view = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let around = json!([[-0.05, -1.0], [0.25, -1.0], [0.25, 1.0], [-0.05, 1.0]]);
+        let out = s.execute("pointcloud.trim", &json!({"cloud": id, "view": view, "polygon": around})).unwrap();
+        assert_eq!((out["removed"].as_u64(), out["points"].as_u64()), (Some(3), Some(7)));
+        assert_eq!(s.doc.point_clouds[0].colors.get(0), Some([3, 100, 200]));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc.point_clouds[0].len(), 10);
+
+        s.execute("pointcloud.trim", &json!({"cloud": id, "view": view, "polygon": around, "into": "part"})).unwrap();
+        assert_eq!(s.doc.point_clouds.iter().map(|c| c.len()).collect::<Vec<_>>(), [7, 3]);
+        let other = s.doc.point_clouds[1].id;
+        let out = s.execute("pointcloud.merge", &json!({"clouds": [id, other]})).unwrap();
+        assert_eq!(out["points"].as_u64(), Some(10));
+        assert_eq!(s.doc.point_clouds.iter().map(|c| c.visible).collect::<Vec<_>>(), [false, false, true]);
+        let all = json!([[-2.0, -1.0], [2.0, -1.0], [2.0, 1.0], [-2.0, 1.0]]);
+        assert!(s.execute("pointcloud.trim", &json!({"cloud": id, "view": view, "polygon": all})).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// An ascii PLY of points with normals and the other properties named in `extra` (their
+    /// values follow each normal).
+    fn ply_normals(dir: &std::path::Path, name: &str, extra: &[&str], rows: &[&str]) -> String {
+        let mut b = format!("ply\nformat ascii 1.0\nelement vertex {}\n", rows.len());
+        for p in ["x", "y", "z", "nx", "ny", "nz"].iter().chain(extra) {
+            b.push_str(&format!("property float {p}\n"));
+        }
+        b.push_str(&format!("end_header\n{}\n", rows.join("\n")));
+        let path = dir.join(name);
+        std::fs::write(&path, b).unwrap();
+        path.to_string_lossy().to_string()
+    }
+
+    fn normals(c: &solidcraft_doc::point_cloud::PointCloud) -> Vec<[i32; 3]> {
+        (0..c.len()).map(|i| c.world_normal(i).map(|n| [n.x, n.y, n.z].map(|v| v.round() as i32)).unwrap()).collect()
+    }
+
+    #[test]
+    fn merge_keeps_shared_properties_and_turns_normals_with_each_placement() {
+        let d = dir("merge-normals");
+        let a = ply_normals(&d, "a.ply", &["intensity", "only_a"], &["0 0 0 1 0 0 5 1", "1 0 0 1 0 0 6 1"]);
+        let b = ply_normals(&d, "b.ply", &["intensity"], &["0 0 0 1 0 0 7"]);
+        let mut s = Session::default();
+        for path in [&a, &b] {
+            s.execute("pointcloud.insert", &json!({"path": path, "units": "mm", "center": false})).unwrap();
+        }
+        let ids: Vec<_> = s.doc.point_clouds.iter().map(|c| c.id).collect();
+        // A quarter turn about Z, and a move that must not touch the normals.
+        s.execute("pointcloud.edit", &json!({"cloud": ids[1], "matrix": [0, -1, 0, 10, 1, 0, 0, 20, 0, 0, 1, 30]})).unwrap();
+        let out = s.execute("pointcloud.merge", &json!({"clouds": ids})).unwrap();
+        assert_eq!(out["discarded"], json!(["only_a"]));
+        let merged = s.doc.point_clouds.last().unwrap().clone();
+        assert_eq!(normals(&merged), [[1, 0, 0], [1, 0, 0], [0, 1, 0]]);
+        assert_eq!(&*merged.complex.column("intensity", solidcraft_doc::point_cloud::On::Point).unwrap().values.0, &[5.0, 6.0, 7.0]);
+        assert!(merged.complex.column("only_a", solidcraft_doc::point_cloud::On::Point).is_none());
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc.point_clouds.iter().map(|c| c.visible).collect::<Vec<_>>(), [true, true]);
+
+        // A source without normals: the merged cloud has none, and says so.
+        let plain = ply(&d, "plain.ply", &[[5.0, 0.0, 0.0]], false);
+        s.execute("pointcloud.insert", &json!({"path": plain, "units": "mm", "center": false})).unwrap();
+        let other = s.doc.point_clouds.last().unwrap().id;
+        let out = s.execute("pointcloud.merge", &json!({"clouds": [ids[0], other]})).unwrap();
+        assert_eq!(out["discarded"], json!(["normals", "intensity", "only_a"]));
+        assert!(s.doc.point_clouds.last().unwrap().world_normal(0).is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn standing_erasing_and_splitting_keep_each_points_normal() {
+        let d = dir("keep-normals");
+        let path = ply_normals(&d, "a.ply", &[], &["0 0 0 0 1 0", "1 0 0 1 0 0", "2 0 0 0 0 1"]);
+        let mut s = Session::default();
+        s.execute("pointcloud.insert", &json!({"path": path, "units": "mm", "center": false, "up": "y"})).unwrap();
+        let id = s.doc.point_clouds[0].id;
+        // The file's Y is the design's Z.
+        assert_eq!(normals(&s.doc.point_clouds[0]), [[0, 0, 1], [1, 0, 0], [0, -1, 0]]);
+        s.execute("pointcloud.edit", &json!({"cloud": id, "up": "z"})).unwrap();
+        assert_eq!(normals(&s.doc.point_clouds[0]), [[0, 1, 0], [1, 0, 0], [0, 0, 1]]);
+        let view = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let around = json!([[0.5, -1.0], [1.5, -1.0], [1.5, 1.0], [0.5, 1.0]]);
+        s.execute("pointcloud.trim", &json!({"cloud": id, "view": view, "polygon": around, "into": "part"})).unwrap();
+        assert_eq!(normals(&s.doc.point_clouds[0]), [[0, 1, 0], [0, 0, 1]]);
+        assert_eq!(normals(&s.doc.point_clouds[1]), [[1, 0, 0]]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn insert_a_scan_in_metres_edit_it_and_save_it_with_the_design() {
         let d = dir("insert");
         let path = ply(&d, "room.ply", &[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 3.0, 1.5], [10.0, 20.0, 2.5]], true);
@@ -574,6 +1077,45 @@ mod tests {
         assert_eq!(opened.point_clouds, s.doc.point_clouds);
         s.execute("pointcloud.delete", &json!({"cloud": id})).unwrap();
         assert!(s.doc.point_clouds.is_empty());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn points_are_selected_first_and_acted_on_after() {
+        let d = dir("select");
+        let points: Vec<[f32; 3]> = (0..10).map(|i| [i as f32, 0.0, 0.0]).collect();
+        let path = ply(&d, "row.ply", &points, false);
+        let mut s = Session::default();
+        let id = s.execute("pointcloud.insert", &json!({"path": path})).unwrap()["cloud"].clone();
+        let pick = |s: &mut Session, low: f64, high: f64, op: &str| {
+            s.execute("pointcloud.select", &json!({"box": [[low, -1, -1], [high, 1, 1]], "op": op})).unwrap()["selected"].clone()
+        };
+        let steps = s.undo.len();
+        assert_eq!(pick(&mut s, -0.5, 4.5, "replace"), 5);
+        assert_eq!(pick(&mut s, 7.5, 9.5, "add"), 7);
+        assert_eq!(pick(&mut s, 3.5, 4.5, "subtract"), 6);
+        assert_eq!(s.undo.len(), steps, "selecting takes no undo step");
+        // An outline of the same view picks as it erases.
+        let view = [0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let all = [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]];
+        let seen = s.execute("pointcloud.select", &json!({"view": view, "polygon": all, "visible_only": true})).unwrap();
+        assert_eq!(seen["selected"], 10);
+        assert_eq!(pick(&mut s, -0.5, 2.5, "replace"), 3);
+        s.execute("pointcloud.apply_selection", &json!({"action": "split"})).unwrap();
+        assert_eq!(s.doc.point_clouds.iter().map(|c| c.len()).collect::<Vec<_>>(), [7, 3]);
+        assert_eq!(s.undo.len(), steps + 1, "one step for the split");
+        assert_eq!(s.execute("pointcloud.select", &json!({})).unwrap()["selected"], 0);
+        assert!(s.execute("pointcloud.apply_selection", &json!({"action": "erase"})).is_err());
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc.point_clouds.len(), 1);
+        // The selection names the points as they were: changing them drops it.
+        pick(&mut s, -0.5, 2.5, "replace");
+        s.execute("pointcloud.apply_selection", &json!({"action": "keep"})).unwrap();
+        assert_eq!(s.doc.point_clouds[0].len(), 3);
+        assert_eq!(pick(&mut s, -0.5, 0.5, "replace"), 1);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.execute("pointcloud.select", &json!({"clouds": [id]})).unwrap()["selected"], 0);
+        assert!(s.execute("pointcloud.select", &json!({"polygon": all})).is_err());
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -1033,5 +1575,21 @@ mod tests {
         assert!(s.execute("pointcloud.edit", &json!({"cloud": far, "units": "m"})).is_err());
         assert_eq!(s.doc.point_clouds, before);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_merge_takes_the_points_a_filter_hides() {
+        let d = std::env::temp_dir().join(format!("solidcraft-merge-hidden-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("a.xyz");
+        std::fs::write(&path, "0 0 0\n10 0 0\n20 0 0\n").unwrap();
+        let mut s = Session::default();
+        let a = s.execute("pointcloud.insert", &json!({"path": path, "units": "mm", "center": false})).unwrap()["cloud"].clone();
+        let b = s.execute("pointcloud.insert", &json!({"path": path, "units": "mm", "center": false})).unwrap()["cloud"].clone();
+        s.execute("pointcloud.edit", &json!({"cloud": a, "filters": [{"property": "x", "range": [0, 5]}]})).unwrap();
+        let out = s.execute("pointcloud.merge", &json!({"clouds": [a, b], "keep_originals": false})).unwrap();
+        assert_eq!(out["points"], 6, "{out}");
+        assert_eq!(s.doc.point_clouds.len(), 1);
+        std::fs::remove_dir_all(&d).ok();
     }
 }

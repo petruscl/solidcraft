@@ -378,6 +378,7 @@ pub mod personal_sheet_rules;
 pub(crate) mod pick_index;
 pub(crate) mod place_gizmo;
 mod plane_resize;
+mod plugin_cloud_pick;
 mod plugin_events;
 mod plugin_images;
 pub mod plugin_install;
@@ -585,6 +586,13 @@ mod wireframe_silhouettes;
 pub mod worker;
 pub mod workshop;
 pub mod workspace;
+mod workspace_keys;
+mod point_cloud_export_ui;
+mod point_cloud_field;
+mod point_cloud_merge_ui;
+mod plugin_mode;
+mod plugin_pick_highlight;
+mod plugin_rebuild_wait;
 
 use std::sync::mpsc::Receiver;
 
@@ -1476,6 +1484,8 @@ pub struct SolveApp {
     /// Control requests that change the design, held while a file loads or an agent's design
     /// change computes.
     control_held: std::collections::VecDeque<ControlRequest>,
+    /// The designs that runs waiting for a rebuild were asked on.
+    plugin_asked: Vec<plugin_rebuild_wait::Asked>,
     /// A request on the active design waits held for the SMLib checks the window's last refresh
     /// left running ([`SolveApp::control_checks_wait`], #29136): newer requests on the active
     /// design wait held behind it until the held requests have had their turn, so they run in the
@@ -1882,6 +1892,7 @@ impl SolveApp {
             agent_chat: Default::default(),
             ai_connect: Default::default(),
             control_held: Default::default(),
+            plugin_asked: Vec::new(),
             control_checks_waiting: false,
             control_job: None,
             control_joint_drive: Default::default(),
@@ -3653,6 +3664,25 @@ impl SolveApp {
             viewport::show_hidden_under_cursor(self);
             return;
         }
+        // Started with no parameters (its key, command search, a plugin's button), Export Point
+        // Clouds asks for them.
+        // Merge Point Clouds asks which of the clouds picked in the Browser.
+        if id == "pointcloud.merge" {
+            point_cloud_merge_ui::open(self);
+            return;
+        }
+        if id == "pointcloud.export" {
+            point_cloud_export_ui::open(self, None);
+            return;
+        }
+        if id == workspace_keys::SELECTOR {
+            workspace_keys::open_selector(self);
+            return;
+        }
+        if workspace_keys::is_switch(id) {
+            workspace_keys::switch(self, id);
+            return;
+        }
         // Dialog OK runs OK in the open dialog and starts nothing (#17416).
         if id == "ui.dialog_ok" {
             dialogs::confirm(self);
@@ -5268,9 +5298,11 @@ impl SolveApp {
                 }
             }
         }
-        if let Some(d) = &self.dialog {
+        // A plugin form's picks are lit whether or not the viewport is picking into it now.
+        if let Some(d) = self.dialog.as_ref().filter(|d| !matches!(d.kind, dialogs::Kind::PluginPick { .. })) {
             v.extend(d.highlighted(&self.session));
         }
+        v.extend(plugin_pick_highlight::lit(self));
         v.extend(agent_chat::hovered_chip(self).iter().cloned());
         v.extend(agent_chat::model_changes_targets(self));
         v.extend(sketch_text::highlighted(self));
@@ -6414,6 +6446,7 @@ impl SolveApp {
         if self.saving.is_some() || self.verifying.is_some() || self.edit_in_place.refreshing() || self.insert_read.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
+        browser::follow_cloud_picks(self);
         open_meshing::tick(self, ctx);
         stand_up::tick(self, ctx);
         open_meshing::refresh(self, ctx.input(|i| i.time));
@@ -7214,6 +7247,7 @@ impl SolveApp {
 
     fn request_must_hold_for(&self, req: &ControlRequest, target: control_job::JobTarget, waits: bool, shot_waits: bool) -> bool {
         shot_waits
+            || plugin_rebuild_wait::holds(self, req)
             || (!control_job::is_read_only_request(req) && waits && control_job::changes_the_design(&req.method))
             // An in-place link or point-cloud reload updates the shown design asynchronously (e.g.
             // after `component.finish_edit`), so follow-up design inspections wait for it to land
@@ -7494,6 +7528,7 @@ impl SolveApp {
         self.control_rx = rx;
         // Drain held external MCP requests (`control_held`) and foreground per-tab Assistant
         // requests (`chat_jobs.held`) fairly in FIFO `serial` order while nothing holds them.
+        plugin_rebuild_wait::settle(self, ctx);
         let mut hit_held_budget = true;
         for _ in 0..PER_FRAME {
             while self.control_held.front().is_some_and(|r| control::chat_turn_cancelled(r.chat_turn.as_deref())) {
@@ -7917,6 +7952,8 @@ const STARTED_WITH_VALUES: &[&str] = &[
     "component.relink",
     "drawing.sketch.create",
     "occurrence.properties",
+    "pointcloud.export",
+    "pointcloud.merge",
     "select.filter",
     "select.mode",
     "sketch.toggle_diameter",

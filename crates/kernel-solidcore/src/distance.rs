@@ -17,6 +17,7 @@
 //! pair found this way can only bring the answer closer to the minimum.
 
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel_api::points::{ClassifiedPoint, UnitNormal};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -771,6 +772,91 @@ pub fn point_closest(p: Vec3, b: &Body, to: Members) -> Result<Option<BodyDistan
     let c = ops_b.closest_to_point(order_b, faces, edges, [p.x, p.y, p.z]).map_err(|e| failed(&e))?;
     let c = c.ok_or_else(|| KernelError::Failed("measure: the kernel found no closest point".into()))?;
     Ok(Some(BodyDistance { distance: c.distance, from: Vec3::from(c.from), to: Vec3::from(c.to), exact: true }))
+}
+
+/// The most points one batched closest-point call takes, so that a stop is met between calls.
+const BATCH: usize = 512;
+
+/// [`point_closest`] of every one of `points` against the faces `faces` of `b`, in order. The
+/// faces' search trees are made once a batch of points instead of once a point, and the batches
+/// run on copies of the body, one a thread, since a body's kernel calls take turns on its lock.
+/// The solve of each point is the same as [`point_closest`]'s. `None` for a point whose solve
+/// fails on its own (ask [`point_closest`] for why), and for every point of a mesh body.
+///
+/// # Errors
+///
+/// [`KernelError::Failed`] for a B-rep body the kernel can't take, and when the kernel refuses
+/// the faces or the batch.
+pub fn points_closest(points: &[Vec3], b: &Body, faces: &[usize]) -> Result<Vec<Option<BodyDistance>>> {
+    // A body another kernel holds answers point by point, from that kernel.
+    if b.held_body().is_some() {
+        return points.iter().map(|&p| point_closest(p, b, Members::Faces(faces))).collect();
+    }
+    let Some(form) = exact_body(b)? else { return Ok(vec![None; points.len()]) };
+    let found = on_copies(&form.0, &form.1, points, |ops, order, at| ops.closest_to_points(order, faces, at).map_err(|e| failed(&e)))?;
+    Ok(points.iter().zip(found).map(|(&p, c)| c.map(|c| BodyDistance { distance: c.distance, from: p, to: Vec3::from(c.to), exact: true })).collect())
+}
+
+/// Where each of `points` is from the body `b`, in order: inside, outside, or on a face with that
+/// face's outward normal. The exact classification of [`Body::classify_points_with_normals`], run
+/// on several threads as [`points_closest`] does.
+///
+/// # Errors
+///
+/// [`KernelError::Invalid`] for a body with no exact faces, and the kernel's refusal of a batch.
+pub fn points_classify(points: &[Vec3], b: &Body) -> Result<Vec<ClassifiedPoint>> {
+    if b.held_body().is_some() {
+        return b.classify_points_with_normals(points, None);
+    }
+    let Some(form) = exact_body(b)? else { return Err(KernelError::Invalid("point classification needs an exact body".into())) };
+    on_copies(&form.0, &form.1, points, |ops, order, at| {
+        let found = ops.classify_points_with_normals(order, at, None).map_err(|e| failed(&e))?;
+        Ok(found
+            .into_iter()
+            .map(|c| match c {
+                solidcore_ops::ClassifiedPoint::Inside => ClassifiedPoint::Inside,
+                solidcore_ops::ClassifiedPoint::Outside => ClassifiedPoint::Outside,
+                solidcore_ops::ClassifiedPoint::On { face, normal } => {
+                    ClassifiedPoint::On { face, normal: UnitNormal { value: normal.value, bound: normal.bound } }
+                }
+            })
+            .collect())
+    })
+}
+
+/// `work` over `points` in chunks on several threads, one answer per point in order. The kernel
+/// takes one caller at a time on a body, so each thread works on a copy of its own.
+fn on_copies<T: Send>(
+    body: &solidcore_ops::Body,
+    order: &solidcore_ops::Order,
+    points: &[Vec3],
+    work: impl Fn(&solidcore_ops::Body, &solidcore_ops::Order, &[[f64; 3]]) -> Result<Vec<T>> + Sync,
+) -> Result<Vec<T>> {
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).min(8);
+    let size = points.len().div_ceil(threads * 4).clamp(1, BATCH);
+    let chunks: Vec<&[Vec3]> = points.chunks(size).collect();
+    // Copies not in use: a thread takes one, or makes one, and gives it back.
+    let spare: std::sync::Mutex<Vec<(solidcore_ops::Body, solidcore_ops::Order)>> = std::sync::Mutex::new(Vec::new());
+    let solved = crate::par::map_on_threads(&chunks, threads, |chunk| {
+        let taken = spare.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop();
+        let (ops, order) = match taken {
+            Some(copy) => copy,
+            None => body.copy_with_order(order).map_err(|e| failed(&e))?,
+        };
+        let at: Vec<[f64; 3]> = chunk.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let found = work(&ops, &order, &at);
+        spare.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((ops, order));
+        found
+    });
+    let mut out = Vec::with_capacity(points.len());
+    for (chunk, answer) in chunks.iter().zip(solved) {
+        let found = answer.ok_or_else(|| KernelError::Failed("measure: a batch of points stopped".into()))??;
+        if found.len() != chunk.len() {
+            return Err(KernelError::Failed("measure: the kernel gave the wrong number of answers".into()));
+        }
+        out.extend(found);
+    }
+    Ok(out)
 }
 
 /// The closest points of a bounded line segment and the selected faces or edges of a body.

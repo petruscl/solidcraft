@@ -435,6 +435,18 @@ pub fn reveal(app: &mut SolveApp) {
 fn toggle_or_reveal(app: &mut SolveApp, only_show: bool) {
     use solidcraft_engine::panels::{LayoutAction, Mutation};
 
+    // A workspace that allows the Assistant opens it even where its layout has no instance of it.
+    if !app.preferences.agent_chat_popped
+        && crate::plugin_workspaces::builtin_available(app, "assistant")
+        && app.panel_runtime().is_some_and(|runtime| !runtime.layout().layout().instances.iter().any(|panel| panel.kind.0 == "solidcraft.assistant"))
+    {
+        let was = std::mem::replace(&mut app.agent_chat.open, true);
+        if let Err(reason) = crate::panel_runtime::add_missing_panel(app, "assistant", true) {
+            app.agent_chat.open = was;
+            app.set_status(reason.to_string(), true);
+        }
+        return;
+    }
     let shared = app.panel_runtime().filter(|_| !app.preferences.agent_chat_popped).and_then(|runtime| {
         let layout = runtime.layout().layout();
         let panel = layout.instances.iter().find(|panel| panel.kind.0 == "solidcraft.assistant")?;

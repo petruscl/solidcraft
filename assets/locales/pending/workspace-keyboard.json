@@ -1,0 +1,58 @@
+{
+  "en": {
+    "cmd.ui.workspace.design": "Workspace: Design",
+    "cmd.ui.workspace.drawing": "Workspace: Drawing",
+    "cmd.ui.workspace.render": "Workspace: Render",
+    "cmd.ui.workspace_selector": "Switch Workspace",
+    "ui.workspace_named": "Workspace: {name}"
+  },
+  "de": {
+    "cmd.ui.workspace.design": "Arbeitsbereich: Konstruktion",
+    "cmd.ui.workspace.drawing": "Arbeitsbereich: Zeichnung",
+    "cmd.ui.workspace.render": "Arbeitsbereich: Rendern",
+    "cmd.ui.workspace_selector": "Arbeitsbereich wechseln",
+    "ui.workspace_named": "Arbeitsbereich: {name}"
+  },
+  "ko": {
+    "cmd.ui.workspace.design": "작업 공간: 디자인",
+    "cmd.ui.workspace.drawing": "작업 공간: 도면",
+    "cmd.ui.workspace.render": "작업 공간: 렌더",
+    "cmd.ui.workspace_selector": "작업 공간 전환",
+    "ui.workspace_named": "작업 공간: {name}"
+  },
+  "ar": {
+    "cmd.ui.workspace.design": "مساحة العمل: التصميم",
+    "cmd.ui.workspace.drawing": "مساحة العمل: الرسم",
+    "cmd.ui.workspace.render": "مساحة العمل: التصيير",
+    "cmd.ui.workspace_selector": "تبديل مساحة العمل",
+    "ui.workspace_named": "مساحة العمل: {name}"
+  },
+  "he": {
+    "cmd.ui.workspace.design": "סביבת עבודה: תכנון",
+    "cmd.ui.workspace.drawing": "סביבת עבודה: שרטוט",
+    "cmd.ui.workspace.render": "סביבת עבודה: רינדור",
+    "cmd.ui.workspace_selector": "החלפת סביבת עבודה",
+    "ui.workspace_named": "סביבת עבודה: {name}"
+  },
+  "ja": {
+    "cmd.ui.workspace.design": "ワークスペース: デザイン",
+    "cmd.ui.workspace.drawing": "ワークスペース: 図面",
+    "cmd.ui.workspace.render": "ワークスペース: レンダリング",
+    "cmd.ui.workspace_selector": "ワークスペースを切り替え",
+    "ui.workspace_named": "ワークスペース: {name}"
+  },
+  "vi": {
+    "cmd.ui.workspace.design": "Không gian làm việc: Thiết kế",
+    "cmd.ui.workspace.drawing": "Không gian làm việc: Bản vẽ",
+    "cmd.ui.workspace.render": "Không gian làm việc: Kết xuất",
+    "cmd.ui.workspace_selector": "Chuyển không gian làm việc",
+    "ui.workspace_named": "Không gian làm việc: {name}"
+  },
+  "zh": {
+    "cmd.ui.workspace.design": "工作区：设计",
+    "cmd.ui.workspace.drawing": "工作区：工程图",
+    "cmd.ui.workspace.render": "工作区：渲染",
+    "cmd.ui.workspace_selector": "切换工作区",
+    "ui.workspace_named": "工作区：{name}"
+  }
+}

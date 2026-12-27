@@ -425,3 +425,20 @@ fn panel_button_package_icons_load_and_missing_or_refused_images_show_label_alon
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(cap_dir);
 }
+
+/// Every SVG of the plugin folder named by `SOLIDCRAFT_PLUGIN_ICONS` passes the app's own icon
+/// loader (path commands, elements and colors). Nothing to check when the variable is not set.
+#[test]
+fn every_icon_of_a_named_plugin_folder_loads() {
+    let Some(dir) = std::env::var_os("SOLIDCRAFT_PLUGIN_ICONS").map(std::path::PathBuf::from) else { return };
+    solidcraft_look::install_tables();
+    let mut loaded = 0;
+    for file in std::fs::read_dir(&dir).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        if name.ends_with(".svg") {
+            read(&dir, "scan", &name).unwrap_or_else(|e| panic!("{name}: {e}"));
+            loaded += 1;
+        }
+    }
+    assert!(loaded > 0, "no SVG in {}", dir.display());
+}

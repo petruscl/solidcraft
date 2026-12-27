@@ -166,6 +166,16 @@ pub(crate) fn switcher_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
         .collect()
 }
 
+/// The plugin workspaces the switcher lists: each row's id, name and icon.
+pub(crate) fn choices(app: &SolveApp) -> Vec<(String, String, String)> {
+    app.plugin_workspaces
+        .items
+        .iter()
+        .filter(|workspace| plugins::enabled(app, &workspace.plugin.id))
+        .map(|workspace| (format!("ui.workspace.{}", workspace.id), workspace.spec.name.clone(), workspace.spec.icon.clone()))
+        .collect()
+}
+
 /// Whether the window may change workspace now, by the same rule the built-in switcher uses.
 fn switchable(app: &SolveApp) -> bool {
     if app.preferences.workspace_follows_view {
@@ -223,6 +233,20 @@ pub(crate) fn enter(app: &mut SolveApp, id: &str) -> Result<(), String> {
         app.plugin_workspaces.active = old;
         app.ui.tab = old_tab;
         return Err(error);
+    }
+    // A remembered layout may be older than the manifest: add what it gained, closed, and take out
+    // what it dropped. Sizes and places of the rest stay.
+    for panel in &workspace.spec.builtin_panels {
+        if let Err(reason) = crate::panel_runtime::add_missing_panel(app, panel, false) {
+            log::warn!("workspace panel {panel}: {reason}");
+        }
+    }
+    let dropped: Vec<&str> = ["browser", "history", "assistant", "parts-library"]
+        .into_iter()
+        .filter(|id| !workspace.spec.builtin_panels.iter().any(|p| p == id))
+        .collect();
+    if let Err(reason) = crate::panel_runtime::remove_panels(app, &dropped) {
+        log::warn!("workspace panels {dropped:?}: {reason}");
     }
     if let Some(old) = old {
         queue_hook(app, old, false);
@@ -410,6 +434,15 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
 pub(crate) fn ribbon(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, folded: bool) -> Option<bool> {
     let workspace = app.plugin_workspaces.active.clone()?;
     let t = solidcraft_theme::Tokens::get();
+    if let Some((title, built)) = mode_ribbon(app, &workspace) {
+        // Its own tab and groups only, folded or not: Finish and Cancel must be at hand.
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("plugin-workspace-ribbon").max_rect(rect));
+        child.set_clip_rect(ui.clip_rect().intersect(rect));
+        child.visuals_mut().selection.stroke.color = t.accent;
+        child.horizontal(|ui| crate::ui_kit::button(ui, &title, crate::ui_kit::Button::SmallSelected));
+        groups(app, &mut child, rect, &workspace, built);
+        return None;
+    }
     let tab = app.plugin_workspaces.tabs.entry(workspace.id.clone()).or_default();
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("plugin-workspace-ribbon").max_rect(rect));
     child.set_clip_rect(ui.clip_rect().intersect(rect));
@@ -431,9 +464,39 @@ pub(crate) fn ribbon(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, fo
         return clicked;
     }
     if let Some(tab) = workspace.spec.ribbon.get(selected) {
-        groups(app, &mut child, rect, &workspace, tab);
+        let built = tab_groups(app, &workspace, &tab.groups);
+        groups(app, &mut child, rect, &workspace, built);
     }
     clicked
+}
+
+/// The mode's own buttons, which are the app's: no plugin is asked to end or show anything.
+const MODE_BUTTON: &str = "plugin_mode:";
+
+/// The title and groups of the mode on in `workspace`.
+fn mode_ribbon(app: &SolveApp, workspace: &Workspace) -> Option<(String, Vec<(String, Vec<EntryButton>)>)> {
+    let mode = crate::plugin_mode::current(app).filter(|mode| mode.plugin == workspace.plugin.id)?;
+    let mut built = tab_groups(app, workspace, &mode.groups);
+    let button = |what: &str, label: &str, icon: &str, on: bool| EntryButton {
+        id: format!("{MODE_BUTTON}{what}"),
+        entry: String::new(),
+        label: label.to_owned(),
+        name: label.to_owned(),
+        icon: icon.to_owned(),
+        on,
+    };
+    built.push((
+        tr!(app, "ui.plugin_mode_view").to_owned(),
+        vec![
+            button("browser", tr!(app, "ui.plugin_cloud_show_browser"), "eye", !mode.hide_browser),
+            button("gizmo", tr!(app, "ui.plugin_cloud_show_gizmo"), "orbit", !mode.hide_gizmo),
+        ],
+    ));
+    built.push((
+        mode.title.clone(),
+        vec![button("finish", tr!(app, "ui.plugin_mode_finish"), "finish", false), button("cancel", tr!(app, "ui.cancel"), "delete", false)],
+    ));
+    Some((mode.title.clone(), built))
 }
 
 /// One entry of a workspace's ribbon group, as the Model tab's Plugins group draws it: the
@@ -444,17 +507,19 @@ struct EntryButton {
     label: String,
     name: String,
     icon: String,
+    /// The entry's mode or toggle is on.
+    on: bool,
 }
 
-/// The tab's groups below the tab row, drawn by the shared ribbon row so the buttons are the
-/// ribbon buttons of the Model tab's Plugins group.
-fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &Workspace, tab: &solidcraft_engine::plugin::ui::RibbonTab) {
-    use crate::ribbon;
-    use crate::ui_kit::BackingTooltipExt as _;
-    let t = solidcraft_theme::Tokens::get();
-    let labels = crate::toolbar::labels(app);
-    let built: Vec<(String, Vec<EntryButton>)> = tab
-        .groups
+/// An entry in a narrow group's menu, checked while it is on.
+fn menu_item(button: &EntryButton) -> crate::ui_kit::Item {
+    let item = crate::ui_kit::Item::action(&button.id, &button.label, &button.icon);
+    if button.on { item.checked(true) } else { item }
+}
+
+/// The buttons of the entries each group lists.
+fn tab_groups(app: &SolveApp, workspace: &Workspace, groups: &[solidcraft_engine::plugin::ui::RibbonGroup]) -> Vec<(String, Vec<EntryButton>)> {
+    groups
         .iter()
         .map(|group| {
             let buttons = group
@@ -472,12 +537,26 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &W
                         label: title,
                         name,
                         icon: icon.to_owned(),
+                        on: crate::plugin_cloud_pick::active(app, &workspace.plugin.id, entry)
+                            || crate::plugin_mode::current(app).is_some_and(|mode| mode.plugin == workspace.plugin.id && declared.is_some_and(|d| d.mode().is_some()))
+                            || declared
+                                .and_then(|declared| declared.checked_storage_key())
+                                .is_some_and(|key| solidcraft_engine::plugin::stored_flag(&app.session, &workspace.plugin.id, key)),
                     }
                 })
                 .collect();
             (group.name.clone(), buttons)
         })
-        .collect();
+        .collect()
+}
+
+/// The groups below the tab row, drawn by the shared ribbon row so the buttons are the ribbon
+/// buttons of the Model tab's Plugins group.
+fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &Workspace, built: Vec<(String, Vec<EntryButton>)>) {
+    use crate::ribbon;
+    use crate::ui_kit::BackingTooltipExt as _;
+    let t = solidcraft_theme::Tokens::get();
+    let labels = crate::toolbar::labels(app);
     let keys: Vec<String> = (0..built.len()).map(|index| format!("{}:{index}", workspace.id)).collect();
     let open = app.plugin_workspaces.menu.filter(|group| *group < built.len());
     let row = ribbon::Row {
@@ -505,7 +584,7 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &W
                         },
                         planned: false,
                         enabled: true,
-                        pressed: false,
+                        pressed: b.on,
                         exit: false,
                         split: None,
                         app_paints: false,
@@ -518,7 +597,7 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &W
                 enabled: true,
                 open: open == Some(index),
                 running: None,
-                more: buttons.iter().map(|button| crate::ui_kit::Item::action(&button.id, &button.label, &button.icon)).collect(),
+                more: buttons.iter().map(menu_item).collect(),
             })
             .collect(),
         labels,
@@ -538,7 +617,14 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &W
         }
     }
     let run = |app: &mut SolveApp, id: &str| {
-        if let Some(button) = button_of(id)
+        if let Some(what) = id.strip_prefix(MODE_BUTTON) {
+            match what {
+                "browser" => crate::plugin_cloud_pick::toggle_hidden(app, [true, false]),
+                "gizmo" => crate::plugin_cloud_pick::toggle_hidden(app, [false, true]),
+                "finish" => crate::plugin_mode::end(app, crate::plugin_mode::End::Finish),
+                _ => crate::plugin_mode::end(app, crate::plugin_mode::End::Cancel),
+            }
+        } else if let Some(button) = button_of(id)
             && let Ok(mut queue) = app.plugin_workspaces.commands.try_borrow_mut()
         {
             queue.push_back((workspace.plugin.id.clone(), button.entry.clone()));
@@ -562,7 +648,7 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &W
     let ctx = ui.ctx().clone();
     let popup = ui.scope_id().with(("plugin-workspace-group-menu", index));
     let mut items = vec![crate::ui_kit::Item::heading(&group.0)];
-    items.extend(group.1.iter().map(|button| crate::ui_kit::Item::action(&button.id, &button.label, &button.icon)));
+    items.extend(group.1.iter().map(menu_item));
     let output = crate::ui_kit::Menu::popup(&ctx, popup, crate::ui_kit::MenuAnchor::Rect(drawn.label), &items, open != Some(index));
     if let Some(picked) = output.picked {
         run(app, &picked.id);

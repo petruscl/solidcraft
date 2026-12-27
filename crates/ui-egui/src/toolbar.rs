@@ -1638,9 +1638,10 @@ pub(crate) fn shell_cards(app: &SolveApp, available: Rect) -> crate::ui_kit::Car
 }
 
 /// The ribbon is folded to its tab row (`ribbon_tabs_only`, #10112), by the preference or for a
-/// short window. The Render workspace keeps its own stage bar whole.
+/// short window. The Render workspace keeps its own stage bar whole, and a plugin's mode its ribbon,
+/// where Finish and Cancel are.
 pub(crate) fn tabs_only(app: &SolveApp) -> bool {
-    (app.preferences.ribbon_tabs_only || !app.shell.small_window.bands.panels) && !crate::render_workspace::active(app)
+    (app.preferences.ribbon_tabs_only || !app.shell.small_window.bands.panels) && !crate::render_workspace::active(app) && crate::plugin_mode::current(app).is_none()
 }
 
 /// The ribbon's buttons carry their labels: the preference, unless the window is too short.
@@ -2309,6 +2310,10 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
         let render = crate::render_workspace::active(app);
         let drawing = crate::drawing_workspace::active(app) || crate::workspace::sheet_scope(app);
         let plugin_workspace = app.plugin_workspaces.active_label();
+        let workspace_tip = match crate::keymap::display_for(app, crate::workspace_keys::SELECTOR) {
+            Some(key) => format!("{} ({key})", tr!(app, "ui.change_workspace")),
+            None => tr!(app, "ui.change_workspace").to_string(),
+        };
         let switcher = app_bar::Switcher {
             name: if let Some((name, _)) = plugin_workspace.as_ref() {
                 name
@@ -2329,7 +2334,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
             } else {
                 "ws_design"
             },
-            tip: tr!(app, "ui.change_workspace"),
+            tip: &workspace_tip,
             open: app.viewport.context_menu.is_some()
                 && matches!(app.menu.target, crate::context_menu::Target::Workspace | crate::context_menu::Target::WorkspaceOptions),
             floating,
@@ -3700,6 +3705,17 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
                 app.last_escape = None;
             }
         }
+        return;
+    }
+    // A plugin's cloud mode takes Esc before the selection does: its picks are selected points.
+    // Not while a plugin's form, the palette or a window has the key.
+    if app.escape_owner.is_none()
+        && !app.ui.palette_open
+        && !crate::plugin_menu::form_open(app)
+        && (crate::plugin_cloud_pick::step_back_on_escape(app, ctx)
+            || crate::plugin_mode::cancel_on_escape(app, ctx)
+            || crate::plugin_cloud_pick::cancel_on_escape(app, ctx))
+    {
         return;
     }
     // A theme pasted on the Interface page is a theme, not copied components (#8226).

@@ -4294,6 +4294,13 @@ pub(crate) fn environment_overlay(app: &mut SolveApp, ui: &mut egui::Ui, viewpor
 
 pub(crate) fn interactive_command_info(app: &SolveApp, command: &solidcraft_engine::CommandSpec) -> solidcraft_engine::CommandInfo {
     let mut info = ribbon::command_info(app, command);
+    // A workspace can be entered when its row in the switcher can be picked.
+    if crate::workspace_keys::is_switch(command.id) {
+        let row = crate::workspace_keys::row(app, command.id);
+        info.enabled = row.as_ref().is_some_and(|row| row.enabled);
+        info.disabled_reason = (!info.enabled).then(|| tr!(app, "ui.plugin_workspace.unavailable").to_string());
+        return info;
+    }
     // Drag on the Assemble Mode tab shows the choice it is set to, as the Navigation Bar's does.
     if command.id == crate::drag_scope::COMMAND {
         info.icon = crate::drag_scope::icon(app.ui.drag_scope);

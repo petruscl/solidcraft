@@ -760,6 +760,39 @@ pub enum ExportOutput {
     Files,
 }
 
+/// The input schema key of an entry that takes viewport clicks on point-cloud points.
+pub const CLOUD_PICK_KEY: &str = "x-solidcraft-cloud-pick";
+/// The input schema key of an entry that takes a point cloud dragged in the viewport.
+pub const CLOUD_DRAG_KEY: &str = "x-solidcraft-cloud-drag";
+/// The input schema key of an entry that takes an area drawn over point clouds in the viewport.
+pub const CLOUD_AREA_KEY: &str = "x-solidcraft-cloud-area";
+/// The input schema key of a toggle entry: the key of the plugin's own user storage that holds
+/// whether it is on, so that its button shows pressed.
+pub const CHECKED_STORAGE_KEY: &str = "x-solidcraft-checked-storage";
+/// The input schema key of an entry whose button enters a temporary mode: a ribbon of its own, in
+/// place of the workspace's, until Finish or Cancel.
+pub const MODE_KEY: &str = "x-solidcraft-mode";
+/// The input schema key of an entry whose button runs one of the app's own commands, with the
+/// app's dialog for it.
+pub const HOST_COMMAND_KEY: &str = "x-solidcraft-host-command";
+/// The app commands a button may run that way. Each only opens a dialog of the app's: nothing
+/// happens until the user answers it.
+pub const HOST_COMMANDS: [&str; 2] = ["pointcloud.export", "pointcloud.merge"];
+
+/// What a mode entry declares.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mode {
+    /// The groups of the mode's ribbon. The app adds its own Finish and Cancel.
+    pub groups: Vec<ui::RibbonGroup>,
+    /// The entry of a group to press as the mode opens.
+    #[serde(default)]
+    pub start: Option<String>,
+}
+
+/// The outlines an area entry may ask for by name.
+pub const CLOUD_AREA_SHAPES: [&str; 3] = ["rectangle", "polygon", "freehand"];
+
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(from = "EntryDeclaration")]
 pub struct Entry {
@@ -826,6 +859,44 @@ impl Entry {
     /// a file or a setting), so a preview has nothing to show.
     pub fn offers_preview(&self) -> bool {
         self.input_schema.get("x-solidcraft-preview") != Some(&Value::Bool(false))
+    }
+    /// Whether this entry takes viewport clicks on point-cloud points (`"x-solidcraft-cloud-pick"`):
+    /// its button starts a pick mode, and each click on a shown cloud point runs the entry.
+    pub fn picks_cloud_points(&self) -> bool {
+        self.input_schema.get(CLOUD_PICK_KEY) == Some(&Value::Bool(true))
+    }
+    /// Whether this entry takes point clouds dragged in the viewport (`"x-solidcraft-cloud-drag"`):
+    /// its button starts a move mode, and each finished drag runs the entry with the new placement.
+    pub fn drags_clouds(&self) -> bool {
+        self.input_schema.get(CLOUD_DRAG_KEY) == Some(&Value::Bool(true))
+    }
+    /// Whether this entry takes an area drawn over point clouds (`"x-solidcraft-cloud-area"`): its
+    /// button starts a mode, and each closed outline runs the entry.
+    pub fn takes_cloud_area(&self) -> bool {
+        self.cloud_area_shape().is_some()
+    }
+    /// How this entry's area is drawn: `"rectangle"`, `"polygon"`, `"freehand"`, or `"any"` for
+    /// `true`, which takes a polygon's clicks and a freehand drag alike.
+    pub fn cloud_area_shape(&self) -> Option<&'static str> {
+        match self.input_schema.get(CLOUD_AREA_KEY)? {
+            Value::Bool(true) => Some("any"),
+            Value::String(shape) => CLOUD_AREA_SHAPES.into_iter().find(|s| s == shape),
+            _ => None,
+        }
+    }
+    /// The temporary mode this entry's button enters (`"x-solidcraft-mode"`).
+    pub fn mode(&self) -> Option<Mode> {
+        Mode::deserialize(self.input_schema.get(MODE_KEY)?).ok()
+    }
+    /// The app command this entry's button runs (`"x-solidcraft-host-command"`).
+    pub fn host_command(&self) -> Option<&'static str> {
+        let wanted = self.input_schema.get(HOST_COMMAND_KEY)?.as_str()?;
+        HOST_COMMANDS.into_iter().find(|command| *command == wanted)
+    }
+    /// The user-storage key that says whether this toggle entry is on
+    /// (`"x-solidcraft-checked-storage"`): its button is drawn pressed while the value is true.
+    pub fn checked_storage_key(&self) -> Option<&str> {
+        self.input_schema.get(CHECKED_STORAGE_KEY)?.as_str()
     }
     /// Whether this importer claims `path`'s extension (ignoring case).
     pub fn claims(&self, path: &Path) -> bool {
@@ -1187,6 +1258,39 @@ impl RuntimeManifest {
             if entry.input_schema.get("x-solidcraft-preview").is_some_and(|preview| preview != &Value::Bool(false)) {
                 return Err(invalid(format!("{field}.x-solidcraft-preview"), "must be false when present"));
             }
+            for key in [CLOUD_PICK_KEY, CLOUD_DRAG_KEY, CLOUD_AREA_KEY] {
+                let shaped = |flag: &Value| key == CLOUD_AREA_KEY && flag.as_str().is_some_and(|s| CLOUD_AREA_SHAPES.contains(&s));
+                if let Some(flag) = entry.input_schema.get(key)
+                    && ((flag != &Value::Bool(true) && !shaped(flag))
+                        || entry.kind != EntryKind::Command
+                        || entry.host_ui == Some(false)
+                        || entry.dialog_hook)
+                {
+                    return Err(invalid(format!("{field}.{key}"), "must be true, on a command entry with a button and no dialog hook"));
+                }
+            }
+            if [entry.picks_cloud_points(), entry.drags_clouds(), entry.takes_cloud_area()].into_iter().filter(|taken| *taken).count() > 1 {
+                return Err(invalid(format!("{field}.{CLOUD_DRAG_KEY}"), "an entry takes one of picks, drags and areas"));
+            }
+            if let Some(flag) = entry.input_schema.get(CHECKED_STORAGE_KEY)
+                && (flag.as_str().is_none_or(|key| check_user_storage_key(key).is_err())
+                    || entry.kind != EntryKind::Command
+                    || entry.host_ui == Some(false))
+            {
+                return Err(invalid(format!("{field}.{CHECKED_STORAGE_KEY}"), "must be a user-storage key, on a command entry with a button"));
+            }
+            let takes_viewport = entry.picks_cloud_points() || entry.drags_clouds() || entry.takes_cloud_area();
+            let button = entry.kind == EntryKind::Command && entry.host_ui != Some(false) && !entry.dialog_hook;
+            if entry.input_schema.get(HOST_COMMAND_KEY).is_some() && (entry.host_command().is_none() || !button || takes_viewport) {
+                return Err(invalid(
+                    format!("{field}.{HOST_COMMAND_KEY}"),
+                    format!("must be one of {}, on a command entry with a button and no mode of its own", HOST_COMMANDS.join(", ")),
+                ));
+            }
+            if entry.input_schema.get(MODE_KEY).is_some() {
+                let other = takes_viewport || entry.input_schema.get(HOST_COMMAND_KEY).is_some();
+                self.validate_mode(entry, button && !other, &format!("{field}.{MODE_KEY}"))?;
+            }
             layout::validate(&entry.input_schema, &field)?;
             validate_list_inputs(&entry.input_schema, &field)?;
             directory_read_fields(&entry.input_schema)?;
@@ -1258,6 +1362,42 @@ impl RuntimeManifest {
             if self.permissions.input_folder {
                 return Err(invalid("runtime.permissions.input_folder", "only an importer reads the folder of the file it imports"));
             }
+        }
+        Ok(())
+    }
+
+    fn validate_mode(&self, entry: &Entry, allowed: bool, field: &str) -> Result<()> {
+        if !allowed {
+            return Err(invalid(field, "goes on a command entry with a button that has no other mode or app command"));
+        }
+        let Some(mode) = entry.mode() else {
+            return Err(invalid(field, "requires {\"groups\": [{\"name\", \"entries\"}], \"start\"?}"));
+        };
+        if mode.groups.is_empty() || mode.groups.len() > 8 {
+            return Err(invalid(field, "requires 1..8 groups"));
+        }
+        let mut listed = BTreeSet::new();
+        for group in &mode.groups {
+            if !plain(&group.name, 80) {
+                return Err(invalid(field, "a group name requires 1..80 printable characters"));
+            }
+            if group.entries.is_empty() || group.entries.len() > 16 {
+                return Err(invalid(field, "a group requires 1..16 entries"));
+            }
+            for name in &group.entries {
+                let Some(named) = self.entries.iter().find(|other| other.name == *name) else {
+                    return Err(invalid(field, format!("unknown entry `{name}`; name an entry from runtime.entries")));
+                };
+                if named.host_ui == Some(false) || named.input_schema.get(MODE_KEY).is_some() {
+                    return Err(invalid(field, format!("entry `{name}` has no button, or enters a mode itself")));
+                }
+                if !listed.insert(name) {
+                    return Err(invalid(field, format!("entry `{name}` is listed twice")));
+                }
+            }
+        }
+        if mode.start.as_ref().is_some_and(|start| !listed.contains(start)) {
+            return Err(invalid(field, "`start` must be an entry of one of the groups"));
         }
         Ok(())
     }

@@ -204,8 +204,15 @@ fn show_views(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Tile chrome (headers, the focused view's name) only tells views apart: with one view, none.
     let several = crate::ui_kit::disambiguates(tiles.views().len());
     let render_ground = app.docs.views.active().kind == ViewKind::Render;
-    let (free, _) = layout_bounds(app, area);
-    let mut places: Vec<(u64, Rect)> = tiles.rects(to_tile(free), GUTTER).into_iter().map(|(id, r)| (id, from_tile(r))).collect();
+    // Picking on two clouds splits the window itself: two plain halves and a line, no cards.
+    let flush = crate::plugin_cloud_pick::splits(app);
+    let (mut free, _) = layout_bounds(app, area);
+    let gutter = if flush { 1.0 } else { GUTTER };
+    if flush {
+        free = free.expand(MARGIN);
+        free.max.y = area.max.y;
+    }
+    let mut places: Vec<(u64, Rect)> = tiles.rects(to_tile(free), gutter).into_iter().map(|(id, r)| (id, from_tile(r))).collect();
     // The focused view is drawn last: what it leaves in the app (the viewport's rectangle, its
     // projection for the panels) is what the rest of the frame reads.
     places.sort_by_key(|(id, _)| *id == focus);
@@ -231,7 +238,7 @@ fn show_views(app: &mut SolveApp, ui: &mut egui::Ui) {
     let slots: Vec<_> = (0..BACKDROP_SLOTS).map(|_| ui.painter().add(egui::Shape::Noop)).collect();
     for (id, cell) in places {
         let is_ground = id == focus;
-        let frame = frame_of(cell);
+        let frame = if flush { cell } else { frame_of(cell) };
         if crate::view_window_drag::unanchored(app, ui.ctx(), id) {
             if is_ground {
                 ground = frame;
@@ -243,6 +250,7 @@ fn show_views(app: &mut SolveApp, ui: &mut egui::Ui) {
         let header_slots = 4;
         let on_button = press.is_some_and(|p| {
             !is_ground
+                && !flush
                 && card_header_visible(ui, cell, id, headers)
                 && (card_title_rect(cell).contains(p) || (0..header_slots).any(|slot| button_rect(cell, slot as f32).contains(p)))
         });
@@ -271,7 +279,9 @@ fn show_views(app: &mut SolveApp, ui: &mut egui::Ui) {
                     app.viewport.pending_tile_focus = Some(id);
                 }
             });
-            let radius = if card_header_visible(ui, cell, id, headers) {
+            let radius = if flush {
+                CornerRadius::ZERO
+            } else if card_header_visible(ui, cell, id, headers) {
                 CornerRadius { nw: 0, ne: 0, sw: CARD_RADIUS, se: CARD_RADIUS }
             } else {
                 CornerRadius::same(CARD_RADIUS)
@@ -287,7 +297,7 @@ fn show_views(app: &mut SolveApp, ui: &mut egui::Ui) {
     // Drawn over the views: the shadow and frame of each card, and the focused view's name.
     let clean = crate::view_windows::is_clean(app);
     let mut chosen = None;
-    for (id, body) in cards.iter().filter(|_| !clean) {
+    for (id, body) in cards.iter().filter(|_| !clean && !flush) {
         let card = Rect::from_min_max(body.min - vec2(0.0, HEADER), body.max);
         if let Some(action) = card_chrome(app, ui, *id, card, if several { headers } else { solidcraft_views::CardHeaders::Hidden }) {
             chosen = Some((*id, action));
@@ -299,7 +309,13 @@ fn show_views(app: &mut SolveApp, ui: &mut egui::Ui) {
             picked = Some((ordinal, action));
         }
     }
-    if !clean {
+    if flush {
+        for (_, body) in &cards {
+            let x = if body.center().x > free.center().x { body.left() - 0.5 } else { body.right() + 0.5 };
+            ui.painter().vline(x, body.y_range(), Stroke::new(1.0, Tokens::get().border));
+        }
+    }
+    if !clean && !flush {
         if several && !crate::view_window_drag::unanchored(app, ui.ctx(), focus) {
             ground_chip(app, ui, focus, ground);
         }
