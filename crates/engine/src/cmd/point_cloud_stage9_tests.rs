@@ -161,25 +161,24 @@ fn erasing_a_selection_leaves_what_a_filter_hides() {
 }
 
 #[test]
-fn a_number_is_an_id_and_a_string_a_name_before_an_id() {
+fn a_number_is_an_id_first_and_a_string_a_name_first() {
     let d = dir("find");
     let mut s = Session::default();
     s.execute("pointcloud.insert", &json!({"path": scan(&d, "one.ply")})).unwrap();
     s.execute("pointcloud.insert", &json!({"path": scan(&d, "two.ply")})).unwrap();
     let ids: Vec<_> = s.doc.point_clouds.iter().map(|c| c.id).collect();
-    let second = json!(ids[1]);
     // The first cloud takes the second's id as its name.
     let shadow = ids[1].to_string();
     s.execute("pointcloud.edit", &json!({"cloud": "one", "name": shadow})).unwrap();
     let find = |s: &Session, cloud: serde_json::Value| super::find(s, &json!({"cloud": cloud}), "test").ok();
-    if second.is_number() {
-        assert_eq!(find(&s, second.clone()), Some(1), "the number is the id");
-        assert_eq!(find(&s, json!(shadow)), Some(0), "the string is the name");
-    } else {
-        // An id of 26 characters, as the app sends it, is never read as a name.
-        assert_eq!(find(&s, second.clone()), Some(1));
-    }
+    assert_eq!(find(&s, json!(ids[1])), Some(1), "the number is the id");
+    assert_eq!(find(&s, json!(shadow)), Some(0), "the string is the name");
     assert_eq!(find(&s, json!("two")), Some(1));
     assert_eq!(find(&s, json!(ids[0].to_string())), Some(0), "an id as text, when no cloud has that name");
     assert_eq!(find(&s, json!(999_999)), None);
+    // An id that is no number goes as its 26 characters and is never read as a name.
+    let guid = solidcraft_doc::ids::ObjectId::from_random_bits(7);
+    s.doc_mut().point_clouds[1].id = guid;
+    s.doc_mut().point_clouds[0].name = guid.to_string();
+    assert_eq!(find(&s, json!(guid)), Some(1));
 }

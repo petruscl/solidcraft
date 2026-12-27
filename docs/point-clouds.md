@@ -142,21 +142,32 @@ colours).
 
 ## Deviation from a body
 
-`pointcloud.deviation` measures how far each point of a cloud lies from a body. It reads the
-cloud and the body where they are placed now and changes nothing: no placement, no colour, no undo
-step. It does not align the cloud, scale it or leave points out as outliers.
+`pointcloud.deviation` measures how far a scan lies from a CAD body. Give either a point cloud
+(`cloud`, by id or name) or a mesh body (`mesh`, by its placed body name). Both inputs keep their
+current placements. Measuring leaves the design and its undo history unchanged.
+
+For example, to check a partial STL or OBJ scan called Scan against a part called Housing, use
+
+```json
+{"command": "pointcloud.deviation", "params": {"mesh": "Scan", "body": "Housing", "tolerance": 0.1, "per_point": true}}
+```
+
+The command samples the mesh body's stored vertices in index order. A vertex shared by several
+triangles counts once. Indices in `worst` and `failures` refer to the placed mesh, whose vertex
+order can differ from the file's. The result gives `mesh` and `mesh_vertices` in place of
+`cloud` and `cloud_points`. The cloud's `point_precision_mm` field is absent for a mesh.
 
 - **Exact geometry.** Each distance is the kernel's closest-point solve on the body's faces as they
   are trimmed, with their edges and vertices. A point past a face's edge is measured to that edge,
   not to the face's unbounded surface. The display mesh plays no part, so a finer or coarser view
-  gives the same result. A mesh body is refused.
+  gives the same result. The reference `body` must have exact faces.
 - **Sign.** For a body that encloses a volume, measured on all its faces, each distance has a sign:
   positive outside the material, negative inside it, zero on the boundary within the body's own
   tolerance. The kernel's exact point classification decides the side. A face set (`faces`) or an
   open body has no inside, so its distances are unsigned and `signed: true` is refused.
-- **Sampling.** At most `max_samples` points are measured (100,000 unless asked). A larger cloud is
+- **Sampling.** At most `max_samples` points are measured (100,000 unless asked). A larger scan is
   sampled at every *n*-th point, from the first point, with *n* the smallest whole number that keeps
-  the count within the limit. The result gives `cloud_points`, `sample_step`, `sampled`, `measured`
+  the count within the limit. The result gives `sample_step`, `sampled`, `measured`
   and `failed`, and `sampled` = `measured` + `failed`. A point the kernel cannot measure is listed in
   `failures` and left out of the statistics; it never counts as 0.
 - **Statistics.** `mean_abs_mm`, `rms_mm`, `max_abs_mm`, `mean_signed_mm` (signed only) and
@@ -173,7 +184,7 @@ What the numbers do and do not say:
   `body_tolerance_mm` is the body's own tolerance. The cloud stores its coordinates as 32-bit floats,
   and `point_precision_mm` says how far a stored point may lie from the value in its file.
 - **Sampling error.** `max_abs_mm` is the largest distance among the measured points, not a
-  certified maximum. A point the cloud does not have, or that sampling skipped, may lie farther.
+  certified maximum. A point missing from the scan or skipped by sampling may lie farther.
 - **Coverage.** The distances go from the points to the body only. A part of the body with no
   points near it does not show up, so a missing feature or a gap in the scan can go unseen.
 - **Scanner uncertainty.** The scanner's own noise and errors are in the points, and the command
@@ -258,12 +269,12 @@ Scripted `view.pick` calls use the stored point cloud placement, even while the 
 - `pointcloud.apply_selection`: `action` (`erase`, `keep`, `split`). `keep` erases the other points of the clouds that have some selected, `split` moves the selected ones to a new cloud of each. Points a filter hides are never erased, and a hidden cloud is not touched: it keeps its selection and is named in `hidden_clouds`. When a cloud would be left empty the whole call is refused, naming it, and nothing changes; delete that cloud, or hide it to leave it as it is. Result: `points` (those acted on), `erased`, `new_clouds`, `hidden_kept`, `hidden_moved` (selected points a filter hides since, which `split` moves along), `hidden_clouds`. One undo step.
 - `pointcloud.components`: `clouds?`, `gap?` (mm; default three point spacings), and at most one of `seed` (`{cloud, point_index}` or `[x, y, z]`), `except_largest`, `smaller_than` (pieces of fewer points), with `op?` and `visible_only?`. `seeds` gives several pieces in one call, each `{cloud, point_index, op?}` or `{at: [x, y, z], op?}` (`op` is `add` unless said), applied in order after one grouping; a seed that is not a shown point is passed over. Points within `gap` of one another, directly or through others, are one piece; pieces are per cloud and hold only points the filters keep. Result: `gap`, `suggested_gap`, `total`, `pieces: [{cloud, points, bounds}]` (the 200 largest) and `selected`. It deletes nothing.
 - `pointcloud.denoise`: `cloud`, `method?` (`neighbors`, the default, or `plane`). `neighbors` takes `neighbors?` and `sigma?` and erases the points far from their neighbors compared with the rest of the cloud. `plane` looks at each point's neighbors within `radius` and erases the point when a surface explains them and it lies farther than `max_error` from that surface. Spared are the points on the plane of their neighbors, on a curved surface fitted to the nearest 8 to 32 of them (a fillet, a hole) and on one of the faces at an edge or a corner. A point is left alone, and counted in `unjudged`, when it has too few neighbors, when no surface explains them, or when two faces meet closer than the points resolve. Curves of radius close to the point spacing therefore keep their strays. `radius` and `max_error` default from the measured noise and are reported with it (`noise`, `radius`, `max_error`, `spared`, `unjudged`). With both methods the points a filter hides stay, still serve as neighbors and are counted in `hidden_kept`. `preview: true` erases nothing and selects what would be erased, in place of this cloud's selection; `visible_only?` with it keeps to the front surface. Result: `removed`, `points`, `selected` and those of `plane`. A removal is one undo step.
-- A command's `cloud` or `clouds` takes an id or a name. A number is always an id. A string is a name first, then an id written as text; the 26 characters of an id that is not a number are always that id.
+- A command's `cloud` or `clouds` takes an id or a name. A number is an id first and a name only when no cloud has that id. A string is a name first, then an id written as text; the 26 characters of an id that is not a number are always that id. A name that several clouds share is refused, naming their ids.
 - `pointcloud.merge`: `clouds` (two or more, by id or name; there is no "all"), `name?`, `keep_originals?` (default true); one new cloud holding the others' points where they sit, the sources hidden, or removed with `keep_originals` false. The result's `originals_kept` says which. The window's Merge command lists the clouds picked in the Browser for confirmation, hidden ones marked, and asks whether to keep them. Kept: the point properties every source has, normals (turned by each cloud's placement) and colours when all have them. Every point of the chosen clouds goes into the new one, those a filter hides too. `discarded` names the rest. A cloud inserted with Y up by an earlier version may hold normals that were never turned: `pointcloud.merge` and `pointcloud.export` detect this against the points and write them corrected, or warn in `warnings` when they cannot tell. In the window both run off its thread with progress and Cancel; a canceled merge changes nothing, a canceled export leaves no partial file, and a multi-file export that fails names the files already written. The export's progress counts the points gathered and written. Both go on when another design is shown: the export reports where it ends, and a merge is applied when its design is shown again, or given up, saying so, if that design was closed.
 - In the window, the Show/Hide key (V) hides and shows the clouds picked in the Browser, with whatever else is selected, in one undo step. F2 renames them when nothing else is selected: one in its row, several after one name, numbered in Browser order as F2 numbers several bodies, in one undo step.
 - `pointcloud.export`: see [Exporting](#exporting).
 - `pointcloud.restore`: `checkpoint`; the clouds that moved since that checkpoint go back, with the colours by deviation the move removed, as one undo step.
-- `pointcloud.deviation` — `cloud`, `body`; `faces?`, `tolerance?` (mm, default 0.1),
+- `pointcloud.deviation` — `cloud` or `mesh`, `body`; `faces?`, `tolerance?` (mm, default 0.1),
   `max_samples?`, `signed?`, `worst?`, `per_point?` (see [Deviation from a body](#deviation-from-a-body)).
 - `pointcloud.color_deviation`: `cloud`, `body`; `excess?`, `lack?`, `show?`, `mode?`, colors, `range_minus?`, `range_plus?`, `bands?` (see [Coloring by deviation](#coloring-by-deviation)).
 - `pointcloud.align_to_body` — `cloud`, `body`; `faces?`, `tolerance?`, `max_distance?`, `iterations?`, `samples?` (see [Aligning a cloud to a body](#aligning-a-cloud-to-a-body)).

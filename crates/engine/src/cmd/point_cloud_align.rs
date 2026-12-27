@@ -12,7 +12,7 @@ use serde_json::Value;
 use solidcraft_doc::mat_mul;
 
 use super::CommandSpec;
-use super::point_cloud_deviation::{clear_deviation_colors, face_list, find_cloud, number};
+use super::point_cloud_deviation::{clear_deviation_colors, face_list, number};
 use super::point_cloud_fit::{FEWEST, fit};
 use crate::params::bad;
 use crate::schema::point_cloud_align::{PointCloudAlignToBodyParams, PointCloudAlignToBodyResult};
@@ -44,7 +44,7 @@ fn align(s: &mut Session, p: &Value) -> Result<Value> {
     let max_distance = number(cmd, p, "max_distance", 5.0, 0.001..=1000.0)?;
     let iterations = number(cmd, p, "iterations", ITERATIONS, 1.0..=200.0)? as usize;
     let samples = number(cmd, p, "samples", SAMPLES, 6.0..=200_000.0)? as usize;
-    let ci = find_cloud(s, p, cmd)?;
+    let ci = super::point_cloud::find(s, p, cmd)?;
     let body_name = match p.get("body") {
         Some(Value::String(n)) => n.clone(),
         _ => return Err(bad(cmd, "`body` must be a body name")),
