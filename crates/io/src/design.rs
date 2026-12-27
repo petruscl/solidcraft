@@ -6541,7 +6541,7 @@ mod tests {
             ("triangles", Complex { triangles: triangles.clone(), ..Default::default() }, vec![]),
             ("numbers", Complex { columns: vec![quality(On::Point, 3)], ..Default::default() }, vec!["point"]),
             ("names", Complex { names: names.clone(), ..Default::default() }, vec![]),
-            ("all", Complex { segments, triangles, columns: on_all, names }, vec!["point", "segment", "triangle", "triangle, 2"]),
+            ("all", Complex { segments, triangles, columns: on_all, names, deviation: None }, vec!["point", "segment", "triangle", "triangle, 2"]),
         ] {
             let mut doc = Document::new("Scan");
             let mut cloud = triangle_scan(7, 1.0);

@@ -1378,6 +1378,7 @@ pub(crate) fn add_missing_panel(app: &mut crate::SolveApp, id: &str, open: bool)
                 preferred_extent: None,
                 extent_priority: 0,
             },
+            default_extent: None,
         });
         LayoutAction::Replace { expected_revision: Some(revision), layout: with_panel }
     };
