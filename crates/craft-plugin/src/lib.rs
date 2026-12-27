@@ -766,6 +766,14 @@ pub const CLOUD_PICK_KEY: &str = "x-solidcraft-cloud-pick";
 pub const CLOUD_DRAG_KEY: &str = "x-solidcraft-cloud-drag";
 /// The input schema key of an entry that takes an area drawn over point clouds in the viewport.
 pub const CLOUD_AREA_KEY: &str = "x-solidcraft-cloud-area";
+/// The most entries one plugin declares.
+pub const MAX_ENTRIES: usize = 48;
+/// The input schema key of an entry that looks for the loose pieces of point clouds: its button
+/// starts a mode with a panel for the gap and what to select, and each change runs the entry.
+pub const CLOUD_PIECES_KEY: &str = "x-solidcraft-cloud-pieces";
+/// The input schema key of a brush entry: the key of the plugin's own user storage that says
+/// whether only the front surface is taken, so that the stroke being drawn shows what it takes.
+pub const CLOUD_FRONT_KEY: &str = "x-solidcraft-cloud-front";
 /// The input schema key of a toggle entry: the key of the plugin's own user storage that holds
 /// whether it is on, so that its button shows pressed.
 pub const CHECKED_STORAGE_KEY: &str = "x-solidcraft-checked-storage";
@@ -791,7 +799,7 @@ pub struct Mode {
 }
 
 /// The outlines an area entry may ask for by name.
-pub const CLOUD_AREA_SHAPES: [&str; 3] = ["rectangle", "polygon", "freehand"];
+pub const CLOUD_AREA_SHAPES: [&str; 4] = ["rectangle", "polygon", "freehand", "brush"];
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(from = "EntryDeclaration")]
@@ -875,8 +883,18 @@ impl Entry {
     pub fn takes_cloud_area(&self) -> bool {
         self.cloud_area_shape().is_some()
     }
-    /// How this entry's area is drawn: `"rectangle"`, `"polygon"`, `"freehand"`, or `"any"` for
-    /// `true`, which takes a polygon's clicks and a freehand drag alike.
+    /// Whether this entry finds loose pieces of point clouds (`"x-solidcraft-cloud-pieces"`).
+    pub fn takes_cloud_pieces(&self) -> bool {
+        self.input_schema.get(CLOUD_PIECES_KEY) == Some(&Value::Bool(true))
+    }
+    /// The user-storage key that says whether a brush takes only the front surface
+    /// (`"x-solidcraft-cloud-front"`).
+    pub fn cloud_front_key(&self) -> Option<&str> {
+        self.input_schema.get(CLOUD_FRONT_KEY)?.as_str()
+    }
+    /// How this entry's area is drawn: `"rectangle"`, `"polygon"`, `"freehand"`, `"brush"` (a
+    /// painted stroke), or `"any"` for `true`, which takes a polygon's clicks and a freehand drag
+    /// alike.
     pub fn cloud_area_shape(&self) -> Option<&'static str> {
         match self.input_schema.get(CLOUD_AREA_KEY)? {
             Value::Bool(true) => Some("any"),
@@ -1205,8 +1223,8 @@ impl RuntimeManifest {
             self.limits.validate()?;
             return Ok(());
         }
-        if self.entries.is_empty() || self.entries.len() > 32 {
-            return Err(invalid("runtime.entries", format!("declares {} entries; a plugin has 1 to 32", self.entries.len())));
+        if self.entries.is_empty() || self.entries.len() > MAX_ENTRIES {
+            return Err(invalid("runtime.entries", format!("declares {} entries; a plugin has 1 to {MAX_ENTRIES}", self.entries.len())));
         }
         let mut names = BTreeSet::new();
         for entry in &self.entries {
@@ -1258,7 +1276,7 @@ impl RuntimeManifest {
             if entry.input_schema.get("x-solidcraft-preview").is_some_and(|preview| preview != &Value::Bool(false)) {
                 return Err(invalid(format!("{field}.x-solidcraft-preview"), "must be false when present"));
             }
-            for key in [CLOUD_PICK_KEY, CLOUD_DRAG_KEY, CLOUD_AREA_KEY] {
+            for key in [CLOUD_PICK_KEY, CLOUD_DRAG_KEY, CLOUD_AREA_KEY, CLOUD_PIECES_KEY] {
                 let shaped = |flag: &Value| key == CLOUD_AREA_KEY && flag.as_str().is_some_and(|s| CLOUD_AREA_SHAPES.contains(&s));
                 if let Some(flag) = entry.input_schema.get(key)
                     && ((flag != &Value::Bool(true) && !shaped(flag))
@@ -1269,8 +1287,13 @@ impl RuntimeManifest {
                     return Err(invalid(format!("{field}.{key}"), "must be true, on a command entry with a button and no dialog hook"));
                 }
             }
-            if [entry.picks_cloud_points(), entry.drags_clouds(), entry.takes_cloud_area()].into_iter().filter(|taken| *taken).count() > 1 {
-                return Err(invalid(format!("{field}.{CLOUD_DRAG_KEY}"), "an entry takes one of picks, drags and areas"));
+            if [entry.picks_cloud_points(), entry.drags_clouds(), entry.takes_cloud_area(), entry.takes_cloud_pieces()].into_iter().filter(|taken| *taken).count() > 1 {
+                return Err(invalid(format!("{field}.{CLOUD_DRAG_KEY}"), "an entry takes one of picks, drags, areas and pieces"));
+            }
+            if let Some(flag) = entry.input_schema.get(CLOUD_FRONT_KEY)
+                && (flag.as_str().is_none_or(|key| check_user_storage_key(key).is_err()) || entry.cloud_area_shape() != Some("brush"))
+            {
+                return Err(invalid(format!("{field}.{CLOUD_FRONT_KEY}"), "must be a user-storage key, on a brush entry"));
             }
             if let Some(flag) = entry.input_schema.get(CHECKED_STORAGE_KEY)
                 && (flag.as_str().is_none_or(|key| check_user_storage_key(key).is_err())
@@ -1279,7 +1302,7 @@ impl RuntimeManifest {
             {
                 return Err(invalid(format!("{field}.{CHECKED_STORAGE_KEY}"), "must be a user-storage key, on a command entry with a button"));
             }
-            let takes_viewport = entry.picks_cloud_points() || entry.drags_clouds() || entry.takes_cloud_area();
+            let takes_viewport = entry.picks_cloud_points() || entry.drags_clouds() || entry.takes_cloud_area() || entry.takes_cloud_pieces();
             let button = entry.kind == EntryKind::Command && entry.host_ui != Some(false) && !entry.dialog_hook;
             if entry.input_schema.get(HOST_COMMAND_KEY).is_some() && (entry.host_command().is_none() || !button || takes_viewport) {
                 return Err(invalid(

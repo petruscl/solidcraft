@@ -54,7 +54,7 @@ fn unit(a: P) -> Option<P> {
 }
 
 /// The points in cells of a grid, to find each one's neighbours.
-struct Grid<'a> {
+pub(super) struct Grid<'a> {
     points: &'a [P],
     size: f64,
     low: P,
@@ -63,7 +63,7 @@ struct Grid<'a> {
 }
 
 impl<'a> Grid<'a> {
-    fn new(points: &'a [P]) -> Grid<'a> {
+    pub(super) fn new(points: &'a [P]) -> Grid<'a> {
         let mut low = [f64::INFINITY; 3];
         let mut high = [f64::NEG_INFINITY; 3];
         for q in points {
@@ -92,7 +92,7 @@ impl<'a> Grid<'a> {
 
     /// The `most` points nearest to point `i` (not itself) and within `reach` mm, nearest first,
     /// each with its squared distance. `near` is the buffer filled.
-    fn nearest(&self, i: usize, most: usize, reach: f64, near: &mut Vec<(f64, u32)>) {
+    pub(super) fn nearest(&self, i: usize, most: usize, reach: f64, near: &mut Vec<(f64, u32)>) {
         near.clear();
         let Some(&q) = self.points.get(i) else { return };
         let at = self.cell(q);
@@ -163,7 +163,7 @@ fn fit(points: &[P], q: usize, near: &[(f64, u32)]) -> Option<(P, f64)> {
 
 /// Eigenvalues of a symmetric 3x3 matrix and its eigenvectors in the columns, by Jacobi's turns.
 #[allow(clippy::indexing_slicing)]
-fn eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+pub(super) fn eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
     let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     for _ in 0..24 {
         let (p, q) = [(0, 1), (0, 2), (1, 2)].into_iter().max_by(|x, y| a[x.0][x.1].abs().total_cmp(&a[y.0][y.1].abs())).unwrap_or((0, 1));

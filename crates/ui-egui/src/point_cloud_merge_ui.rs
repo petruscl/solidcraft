@@ -16,6 +16,13 @@ pub(crate) struct Dialog {
     error: Option<String>,
 }
 
+impl Dialog {
+    #[cfg(test)]
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
 /// Open over the clouds picked in the Browser. Fewer than two are not merged, and no other cloud
 /// is taken in their place.
 pub(crate) fn open(app: &mut SolveApp) {

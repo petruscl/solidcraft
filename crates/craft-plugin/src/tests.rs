@@ -775,9 +775,9 @@ fn a_refused_entry_list_names_the_entry_and_the_rule() {
     assert!(reason.contains("\"make\" is declared more than once"), "{reason}");
     let (_, reason) = refusal(json!([]));
     assert!(reason.contains("declares 0 entries"), "{reason}");
-    let many: Vec<String> = (0..33).map(|i| format!("e{i}")).collect();
+    let many: Vec<String> = (0..=MAX_ENTRIES).map(|i| format!("e{i}")).collect();
     let (_, reason) = refusal(json!(many));
-    assert!(reason.contains("declares 33 entries"), "{reason}");
+    assert!(reason.contains("declares 49 entries") && reason.contains("1 to 48"), "{reason}");
     // A hostile name is quoted and cut short, never echoed raw.
     let (_, reason) = refusal(json!([format!("bad\nname{}", "x".repeat(500))]));
     assert!(reason.contains("\\n") && !reason.contains('\n') && reason.len() < 400, "{reason}");
@@ -2876,6 +2876,26 @@ fn cloud_pick_entries_are_flagged_commands_with_a_button() {
     assert!(parse(&value).unwrap().runtime.unwrap().entries[0].drags_clouds());
     value["runtime"]["entries"][0]["input_schema"][CLOUD_PICK_KEY] = json!(true);
     assert!(parse(&value).is_err(), "not both");
+}
+
+#[test]
+fn cloud_brush_and_pieces_entries() {
+    let mut value = manifest();
+    value["runtime"]["entries"] = json!([{"name":"make","input_schema":{"type":"object", CLOUD_AREA_KEY: "brush", CLOUD_FRONT_KEY: "visible-only"}}]);
+    let entry = parse(&value).unwrap().runtime.unwrap().entries.remove(0);
+    assert_eq!((entry.cloud_area_shape(), entry.cloud_front_key()), (Some("brush"), Some("visible-only")));
+    for bad in [json!(true), json!(""), json!("a\nb")] {
+        value["runtime"]["entries"][0]["input_schema"][CLOUD_FRONT_KEY] = bad.clone();
+        assert!(parse(&value).is_err(), "{bad}");
+    }
+    value["runtime"]["entries"][0]["input_schema"] = json!({"type":"object", CLOUD_AREA_KEY: "polygon", CLOUD_FRONT_KEY: "visible-only"});
+    assert!(parse(&value).is_err(), "only a brush takes the key");
+    value["runtime"]["entries"][0]["input_schema"] = json!({"type":"object", CLOUD_PIECES_KEY: true});
+    assert!(parse(&value).unwrap().runtime.unwrap().entries[0].takes_cloud_pieces());
+    value["runtime"]["entries"][0]["input_schema"][CLOUD_PICK_KEY] = json!(true);
+    assert!(parse(&value).is_err(), "not both");
+    value["runtime"]["entries"][0]["input_schema"] = json!({"type":"object", CLOUD_PIECES_KEY: "yes"});
+    assert!(parse(&value).is_err());
 }
 
 #[test]

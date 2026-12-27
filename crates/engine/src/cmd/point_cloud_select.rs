@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use serde_json::Value;
 use solidcraft_doc::ids::ObjectId;
-use solidcraft_doc::point_cloud::PointCloud;
+use solidcraft_doc::point_cloud::{Keep, On, PointCloud};
 
 /// The points picked of one cloud.
 #[derive(Clone, Debug)]
@@ -51,7 +51,20 @@ impl CloudSelection {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    fn set(&mut self, c: &PointCloud, marked: Vec<bool>) {
+    /// Puts back what `from` had picked, as a change of its own: for a window that works a
+    /// selection out again from what it started with.
+    pub fn restore(&mut self, from: &CloudSelection) {
+        self.clouds = from.clouds.clone();
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Drops what is picked of one cloud.
+    pub(super) fn remove(&mut self, cloud: ObjectId) {
+        self.clouds.retain(|s| s.cloud != cloud);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(super) fn set(&mut self, c: &PointCloud, marked: Vec<bool>) {
         self.clouds.retain(|s| s.cloud != c.id);
         let count = marked.iter().filter(|m| **m).count();
         if count > 0 {
@@ -67,6 +80,8 @@ pub(super) enum Area {
     Outline { view: [f64; 16], outline: Vec<[f64; 2]> },
     /// A box in design mm.
     Box { low: [f64; 3], high: [f64; 3] },
+    /// A brush of `radius` pixels drawn along `path`, pixels from the top left of a view of `size`.
+    Stroke { view: [f64; 16], path: Vec<[f32; 2]>, radius: f32, size: [f32; 2] },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -126,58 +141,63 @@ pub(super) fn visible(view: &[f64; 16], points: &[[f64; 3]]) -> Vec<bool> {
         (slope * step / w.max(1e-9)).max(1e-6)
     });
     let cell = |at: [f64; 2]| [(at[0] / size[0]).floor() as i64, (at[1] / size[1]).floor() as i64];
-    let mut front: HashMap<[i64; 2], f64> = HashMap::new();
+    // The nearest depth of each cell, then of each cell and those around it.
+    let mut nearest: HashMap<[i64; 2], f64> = HashMap::new();
     for (at, depth) in seen.iter().flatten() {
-        let [x, y] = cell(*at);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                let near = front.entry([x.saturating_add(dx), y.saturating_add(dy)]).or_insert(f64::INFINITY);
-                *near = near.min(*depth);
-            }
-        }
+        let near = nearest.entry(cell(*at)).or_insert(f64::INFINITY);
+        *near = near.min(*depth);
     }
+    let front: HashMap<[i64; 2], f64> = nearest
+        .keys()
+        .map(|&[x, y]| {
+            let mut low = f64::INFINITY;
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    if let Some(depth) = nearest.get(&[x.saturating_add(dx), y.saturating_add(dy)]) {
+                        low = low.min(*depth);
+                    }
+                }
+            }
+            ([x, y], low)
+        })
+        .collect();
     seen.iter().map(|s| s.is_some_and(|(at, depth)| front.get(&cell(at)).is_none_or(|near| depth <= near + DEPTH_REACH * step))).collect()
 }
 
-/// Marks the points of `targets` that lie in `area`, and combines them with what was picked.
-/// With `occluders`, only what shows in front of them all is taken.
-pub(super) fn pick(selection: &mut CloudSelection, targets: &[&PointCloud], area: &Area, op: Op, occluders: Option<&[&PointCloud]>) {
-    let world = |c: &PointCloud| -> Vec<Option<[f64; 3]>> {
-        let filter = c.point_filter();
-        (0..c.len()).map(|k| c.world_point(k).filter(|w| filter.keeps(k, *w)).map(|w| [w.x, w.y, w.z])).collect()
-    };
-    // The points that show, over every occluding cloud at once, and where each cloud's start.
-    let mut shows: HashMap<ObjectId, Vec<bool>> = HashMap::new();
-    if let (Some(occluders), Area::Outline { view, .. }) = (occluders, area) {
-        let each: Vec<(ObjectId, Vec<Option<[f64; 3]>>)> = occluders.iter().map(|c| (c.id, world(c))).collect();
-        let all: Vec<[f64; 3]> = each.iter().flat_map(|(_, p)| p.iter().flatten().copied()).collect();
-        let mut front = visible(view, &all).into_iter();
-        for (id, points) in each {
-            shows.insert(id, points.iter().map(|p| p.is_some() && front.next().unwrap_or(false)).collect());
-        }
-    }
-    // A new pick replaces the whole selection, in clouds it does not reach too.
+/// The points of `c` in the design that its filters keep, `None` for the others.
+fn kept(c: &PointCloud) -> Vec<Option<[f64; 3]>> {
+    let filter = c.point_filter();
+    (0..c.len()).map(|k| c.world_point(k).filter(|w| filter.keeps(k, *w)).map(|w| [w.x, w.y, w.z])).collect()
+}
+
+/// For each of `occluders`, which of its kept points show in front of them all.
+pub(super) fn front_masks(view: &[f64; 16], occluders: &[&PointCloud]) -> HashMap<ObjectId, Vec<bool>> {
+    let each: Vec<(ObjectId, Vec<Option<[f64; 3]>>)> = occluders.iter().map(|c| (c.id, kept(c))).collect();
+    let all: Vec<[f64; 3]> = each.iter().flat_map(|(_, p)| p.iter().flatten().copied()).collect();
+    let mut front = visible(view, &all).into_iter();
+    each.into_iter().map(|(id, points)| (id, points.iter().map(|p| p.is_some() && front.next().unwrap_or(false)).collect())).collect()
+}
+
+/// Which points of `c` a selection may take: those its filters keep and, with `front`, that show
+/// in front of the other clouds.
+pub(super) fn takeable(c: &PointCloud, front: Option<&HashMap<ObjectId, Vec<bool>>>) -> Vec<bool> {
+    let shows = front.and_then(|f| f.get(&c.id));
+    kept(c)
+        .into_iter()
+        .enumerate()
+        .map(|(k, p)| p.is_some() && shows.is_none_or(|f| f.get(k).copied().unwrap_or(false)))
+        .collect()
+}
+
+/// Combines `within`, one per point of each target, with what was picked. A replacement drops
+/// the selection of every cloud.
+pub(super) fn combine(selection: &mut CloudSelection, targets: Vec<(&PointCloud, Vec<bool>)>, op: Op) {
     if op == Op::Replace {
         selection.clear();
     }
-    for c in targets {
-        let front = shows.get(&c.id);
-        let inside: Vec<bool> = world(c)
-            .into_iter()
-            .enumerate()
-            .map(|(k, p)| {
-                let Some(p) = p else { return false };
-                if front.is_some_and(|f| !f.get(k).copied().unwrap_or(false)) {
-                    return false;
-                }
-                match area {
-                    Area::Outline { view, outline } => super::trim_points::project(view, p).is_some_and(|at| super::trim_points::inside(outline, at)),
-                    Area::Box { low, high } => (0..3).all(|k| p[k] >= low[k] && p[k] <= high[k]),
-                }
-            })
-            .collect();
+    for (c, within) in targets {
         let mut marked = selection.of(c).map_or_else(|| vec![false; c.len()], |s| s.marked.clone());
-        for (m, within) in marked.iter_mut().zip(inside) {
+        for (m, within) in marked.iter_mut().zip(within) {
             *m = match op {
                 Op::Subtract => *m && !within,
                 Op::Replace | Op::Add => *m || within,
@@ -185,6 +205,191 @@ pub(super) fn pick(selection: &mut CloudSelection, targets: &[&PointCloud], area
         }
         selection.set(c, marked);
     }
+}
+
+/// Selects what was not, among the takeable points of `targets`. With `whole`, the targets are
+/// every shown cloud and nothing else stays selected.
+pub(super) fn invert(selection: &mut CloudSelection, targets: &[&PointCloud], front: Option<&HashMap<ObjectId, Vec<bool>>>, whole: bool) {
+    let next: Vec<(&PointCloud, Vec<bool>)> = targets
+        .iter()
+        .map(|c| {
+            let mut marked = takeable(c, front);
+            if let Some(picked) = selection.of(c) {
+                for (m, was) in marked.iter_mut().zip(&picked.marked) {
+                    *m = *m && !was;
+                }
+            }
+            (*c, marked)
+        })
+        .collect();
+    if whole {
+        selection.clear();
+    }
+    for (c, marked) in next {
+        selection.set(c, marked);
+    }
+}
+
+/// Which points of `c` have a value of `property` that `keep` keeps, among the takeable ones.
+/// `None` when the cloud has no such property.
+pub(super) fn matching(c: &PointCloud, property: &str, keep: &Keep, front: Option<&HashMap<ObjectId, Vec<bool>>>) -> Option<Vec<bool>> {
+    c.source(property, On::Point)?;
+    let mut only = c.clone();
+    only.filters = vec![solidcraft_doc::point_cloud::Filter { property: property.to_string(), keep: keep.clone() }];
+    let mut within = takeable(c, front);
+    let filter = only.point_filter();
+    for (k, w) in within.iter_mut().enumerate() {
+        *w = *w && c.world_point(k).is_some_and(|p| filter.keeps(k, p));
+    }
+    Some(within)
+}
+
+/// The points of clouds placed on the screen once for a view, in square cells, so that a brush
+/// stroke tests only the cells it touches. Positions are pixels from the view's top left.
+pub struct ScreenGrid {
+    cell: f32,
+    clouds: Vec<GridCloud>,
+}
+
+struct GridCloud {
+    id: ObjectId,
+    values: Arc<[f32]>,
+    len: usize,
+    cells: HashMap<(i32, i32), Vec<(u32, f32, f32)>>,
+}
+
+/// The side of a cell of a [`ScreenGrid`], in pixels.
+const GRID_CELL: f32 = 24.0;
+/// How far outside the view a point is still placed: a brush at the edge reaches past it.
+const GRID_MARGIN: f32 = 512.0;
+
+impl ScreenGrid {
+    /// Places the takeable points of `targets` under the row-major view-projection `view` in a view
+    /// of `size` pixels. With `occluders`, only what shows in front of them all is placed.
+    pub fn new(view: &[f64; 16], size: [f32; 2], targets: &[&PointCloud], occluders: Option<&[&PointCloud]>) -> ScreenGrid {
+        let front = occluders.map(|o| front_masks(view, o));
+        let clouds = targets
+            .iter()
+            .map(|c| {
+                let mut cells: HashMap<(i32, i32), Vec<(u32, f32, f32)>> = HashMap::new();
+                let filter = c.point_filter();
+                let shows = front.as_ref().and_then(|f| f.get(&c.id));
+                for k in 0..c.len() {
+                    if shows.is_some_and(|f| !f.get(k).copied().unwrap_or(false)) {
+                        continue;
+                    }
+                    let Some(w) = c.world_point(k).filter(|w| filter.keeps(k, *w)) else { continue };
+                    let Some(at) = super::trim_points::project(view, [w.x, w.y, w.z]) else { continue };
+                    let x = (at[0] as f32 + 1.0) * 0.5 * size[0];
+                    let y = (1.0 - at[1] as f32) * 0.5 * size[1];
+                    if !(x > -GRID_MARGIN && y > -GRID_MARGIN && x < size[0] + GRID_MARGIN && y < size[1] + GRID_MARGIN) {
+                        continue;
+                    }
+                    cells.entry(((x / GRID_CELL).floor() as i32, (y / GRID_CELL).floor() as i32)).or_default().push((k as u32, x, y));
+                }
+                GridCloud { id: c.id, values: c.points.values().clone(), len: c.len(), cells }
+            })
+            .collect();
+        ScreenGrid { cell: GRID_CELL, clouds }
+    }
+
+    /// The points within `radius` pixels of the segment from `a` to `b`: each with its cloud's
+    /// index in the grid and its own in the cloud. A point is reported once a call.
+    pub fn stroke(&self, a: [f32; 2], b: [f32; 2], radius: f32, mut hit: impl FnMut(usize, usize)) {
+        if !(radius > 0.0 && a.iter().chain(&b).all(|v| v.is_finite())) {
+            return;
+        }
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = dx * dx + dy * dy;
+        let away = |x: f32, y: f32| {
+            let t = if length > 0.0 { (((x - a[0]) * dx + (y - a[1]) * dy) / length).clamp(0.0, 1.0) } else { 0.0 };
+            (x - a[0] - t * dx).hypot(y - a[1] - t * dy)
+        };
+        let clamp = |v: f32| v.clamp(-GRID_MARGIN * 8.0, GRID_MARGIN * 32.0);
+        let low = |u: f32, v: f32| (clamp(u.min(v) - radius) / self.cell).floor() as i32;
+        let high = |u: f32, v: f32| (clamp(u.max(v) + radius) / self.cell).floor() as i32;
+        // Half a cell's diagonal: a cell whose middle is farther than this past the radius holds nothing in reach.
+        let reach = radius + self.cell * 0.75;
+        for x in low(a[0], b[0])..=high(a[0], b[0]) {
+            for y in low(a[1], b[1])..=high(a[1], b[1]) {
+                if away((x as f32 + 0.5) * self.cell, (y as f32 + 0.5) * self.cell) > reach {
+                    continue;
+                }
+                for (i, cloud) in self.clouds.iter().enumerate() {
+                    for &(k, px, py) in cloud.cells.get(&(x, y)).map(Vec::as_slice).unwrap_or_default() {
+                        if away(px, py) <= radius {
+                            hit(i, k as usize);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The points along `path`, one flag per point of each of the grid's clouds, in their order.
+    pub fn along(&self, path: &[[f32; 2]], radius: f32) -> Vec<Vec<bool>> {
+        let mut marked: Vec<Vec<bool>> = self.clouds.iter().map(|c| vec![false; c.len]).collect();
+        let ends = |k: usize| (path.get(k).copied(), path.get(k + 1).or_else(|| path.get(k)).copied());
+        for k in 0..path.len().saturating_sub(1).max(path.len().min(1)) {
+            if let (Some(a), Some(b)) = ends(k) {
+                self.stroke(a, b, radius, |cloud, point| {
+                    if let Some(m) = marked.get_mut(cloud).and_then(|m| m.get_mut(point)) {
+                        *m = true;
+                    }
+                });
+            }
+        }
+        marked
+    }
+
+    /// Whether the grid's `index`th cloud still is `c`, with these points.
+    pub fn holds(&self, index: usize, c: &PointCloud) -> bool {
+        self.clouds.get(index).is_some_and(|g| g.id == c.id && Arc::ptr_eq(&g.values, c.points.values()))
+    }
+
+    /// How many clouds the grid holds.
+    pub fn len(&self) -> usize {
+        self.clouds.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.clouds.is_empty()
+    }
+}
+
+/// Marks the points of `targets` that lie in `area`, and combines them with what was picked.
+/// With `occluders`, only what shows in front of them all is taken.
+pub(super) fn pick(selection: &mut CloudSelection, targets: &[&PointCloud], area: &Area, op: Op, occluders: Option<&[&PointCloud]>) {
+    let within: Vec<(&PointCloud, Vec<bool>)> = match area {
+        Area::Stroke { view, path, radius, size } => {
+            let grid = ScreenGrid::new(view, *size, targets, occluders);
+            targets.iter().copied().zip(grid.along(path, *radius)).collect()
+        }
+        Area::Outline { view, outline } => {
+            let front = occluders.map(|o| front_masks(view, o));
+            targets
+                .iter()
+                .map(|c| {
+                    let mut within = takeable(c, front.as_ref());
+                    for (k, w) in within.iter_mut().enumerate() {
+                        *w = *w
+                            && c.world_point(k)
+                                .and_then(|p| super::trim_points::project(view, [p.x, p.y, p.z]))
+                                .is_some_and(|at| super::trim_points::inside(outline, at));
+                    }
+                    (*c, within)
+                })
+                .collect()
+        }
+        Area::Box { low, high } => targets
+            .iter()
+            .map(|c| {
+                let within = kept(c).into_iter().map(|p| p.is_some_and(|p| (0..3).all(|k| p[k] >= low[k] && p[k] <= high[k]))).collect();
+                (*c, within)
+            })
+            .collect(),
+    };
+    combine(selection, within, op);
 }
 
 #[derive(Serialize)]

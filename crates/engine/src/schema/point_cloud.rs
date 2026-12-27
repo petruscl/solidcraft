@@ -470,10 +470,25 @@ pub struct PointCloudSelectParams {
     pub area_box: Option<[[f64; 3]; 2]>,
     /// The clouds to pick from, by id or name. Default: every shown one.
     pub clouds: Option<Vec<IdOrName>>,
-    /// replace, add or subtract. Default: replace.
+    /// replace, add, subtract or invert. Default: replace.
     pub op: Option<String>,
-    /// Only the points of the front surface in `view`.
+    /// Only the points of the front surface in `view`, else as the window shows them.
     pub visible_only: Option<bool>,
+    /// A brush stroke in normalized device coordinates, 1 to 4000 places, with `view`, `radius`
+    /// and `size`.
+    pub path: Option<Vec<[f64; 2]>>,
+    /// The brush's radius in pixels, 0.5 to 500.
+    pub radius: Option<f64>,
+    /// The width and height in pixels of the view `path` was drawn in.
+    pub size: Option<[f64; 2]>,
+    /// The points whose property has a value in `range` or one of `values`.
+    pub property: Option<String>,
+    /// [low, high], with `property`.
+    pub range: Option<[f64; 2]>,
+    /// Whole numbers, with `property`.
+    pub values: Option<Vec<i32>>,
+    /// The points the clouds' filters keep, in the clouds that have filters.
+    pub shown: Option<bool>,
 }
 
 /// The points selected in one cloud.
@@ -509,6 +524,9 @@ pub struct PointCloudApplySelectionParams {
 pub struct PointCloudApplySelectionResult {
     /// Points that were selected.
     pub points: usize,
+    /// Points that left the design's clouds.
+    #[serde(default)]
+    pub erased: usize,
     /// The clouds a split made.
     #[schemars(with = "Vec<u64>")]
     pub new_clouds: Vec<ObjectId>,
@@ -516,6 +534,12 @@ pub struct PointCloudApplySelectionResult {
     /// the ones not selected, with `erase` the selected ones.
     #[serde(default)]
     pub hidden_kept: usize,
+    /// Selected points a filter hides that `split` moved with the others.
+    #[serde(default)]
+    pub hidden_moved: usize,
+    /// Hidden clouds with selected points: they were left as they are.
+    #[serde(default)]
+    pub hidden_clouds: Vec<String>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
@@ -531,6 +555,105 @@ pub struct PointCloudDenoiseParams {
     pub neighbors: Option<u64>,
     /// Standard deviations over the mean distance that make a point noise, 0.5 to 10. Default: 2.
     pub sigma: Option<f64>,
+    /// neighbors or plane. Default: neighbors.
+    pub method: Option<String>,
+    /// With `plane`: the neighborhood a point is judged in, mm. 0 or absent: from the measured
+    /// noise.
+    pub radius: Option<f64>,
+    /// With `plane`: the farthest a point may lie from the surface, mm. 0 or absent: three times
+    /// the measured noise.
+    pub max_error: Option<f64>,
+    /// Erase nothing, select what would be erased.
+    pub preview: Option<bool>,
+    /// With `preview`: only the points of the front surface.
+    pub visible_only: Option<bool>,
+    /// Row-major 4x4 view-projection, for `visible_only`.
+    pub view: Option<[f64; 16]>,
+}
+
+/// What `pointcloud.denoise` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudDenoiseResult {
+    /// The cloud's id.
+    #[schemars(with = "u64")]
+    pub cloud: ObjectId,
+    /// Points erased.
+    pub removed: usize,
+    /// Points left.
+    pub points: usize,
+    /// Points selected by a preview.
+    pub selected: usize,
+    /// Points off the plane of their neighbors that stayed, being on a face of an edge or corner.
+    pub spared: usize,
+    /// Points left alone for want of a surface to judge them by: too few neighbors, neighbors no
+    /// surface explains, or two faces closer than the points resolve.
+    pub unjudged: usize,
+    /// Points a filter hides, all of which stayed.
+    #[serde(default)]
+    pub hidden_kept: usize,
+    /// The measured noise, mm (standard deviation), with `plane`.
+    pub noise: Option<f64>,
+    /// The radius used, mm, with `plane`.
+    pub radius: Option<f64>,
+    /// The farthest a point could lie from the surface, mm, with `plane`.
+    pub max_error: Option<f64>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
+/// Parameters of `pointcloud.components`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudComponentsParams {
+    /// The clouds, by id or name. Default: every shown one.
+    pub clouds: Option<Vec<IdOrName>>,
+    /// Points within this of one another are one piece, mm. Default: three point spacings.
+    pub gap: Option<f64>,
+    /// Select the piece of this point: {cloud, point_index} or [x, y, z].
+    pub seed: Option<Value>,
+    /// Several pieces, one after another, from one grouping: [{cloud, point_index, op?} or
+    /// {at: [x, y, z], op?}], op replace, add (the default) or subtract.
+    pub seeds: Option<Vec<Value>>,
+    /// Select all but the largest piece of each cloud.
+    pub except_largest: Option<bool>,
+    /// Select the pieces of fewer points than this.
+    pub smaller_than: Option<u64>,
+    /// replace, add or subtract. Default: replace.
+    pub op: Option<String>,
+    /// Select only the points of the front surface.
+    pub visible_only: Option<bool>,
+    /// Row-major 4x4 view-projection, for `visible_only`.
+    pub view: Option<[f64; 16]>,
+}
+
+/// One piece of a cloud.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudPiece {
+    /// The cloud's id.
+    #[schemars(with = "u64")]
+    pub cloud: ObjectId,
+    pub points: usize,
+    /// The box round it in the design, [[x, y, z], [x, y, z]] in mm.
+    pub bounds: [[f64; 3]; 2],
+}
+
+/// What `pointcloud.components` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointCloudComponentsResult {
+    /// The gap used, mm.
+    pub gap: f64,
+    /// The gap suggested from the point spacing, mm.
+    pub suggested_gap: f64,
+    /// How many pieces there are.
+    pub total: usize,
+    /// The largest pieces, at most 200.
+    pub pieces: Vec<PointCloudPiece>,
+    /// Points selected in all.
+    pub selected: usize,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
 }
 
 /// What `pointcloud.trim` and `pointcloud.denoise` return.

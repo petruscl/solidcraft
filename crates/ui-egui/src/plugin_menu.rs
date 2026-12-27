@@ -80,6 +80,10 @@ pub(crate) struct State {
     panel_runs: Vec<PanelRun>,
     /// The entry taking viewport clicks on point-cloud points ([`crate::plugin_cloud_pick`]).
     pub(crate) cloud_pick: Option<crate::plugin_cloud_pick::CloudPick>,
+    /// The point brush's radius in points, once changed.
+    pub(crate) brush_radius: Option<f32>,
+    /// The runs of a pieces panel still to be answered, also after its tool was left.
+    pub(crate) pieces_runs: Vec<u64>,
     /// The temporary mode a plugin's entry put the window in ([`crate::plugin_mode`]).
     pub(crate) mode: Option<crate::plugin_mode::Mode>,
     /// The dialog the viewport previews this pass, found before the dialogs are taken out of
@@ -96,6 +100,13 @@ struct PanelRun {
     source_guard: Option<solidcraft_engine::schema::plugin::FormGuard>,
     /// A successful reply held until its design is in front again.
     received: Option<Value>,
+}
+
+impl State {
+    pub(crate) fn forget_answered_pieces(&mut self) {
+        let runs = &self.panel_runs;
+        self.pieces_runs.retain(|serial| runs.iter().any(|run| run.serial == *serial));
+    }
 }
 
 #[cfg(test)]
@@ -1887,11 +1898,20 @@ fn open_entry_as(app: &mut SolveApp, p: usize, e: usize, pressed: bool) {
         crate::plugin_mode::toggle(app, &plugin, entry);
         return;
     }
+    // A button that acts at once would act on a selection not yet shown.
+    if pressed
+        && entry.input_schema.get("x-solidcraft-dialog") == Some(&Value::Bool(false))
+        && !entry.takes_cloud_pieces()
+        && crate::plugin_cloud_pick::pieces_busy(app, &plugin.id)
+    {
+        app.set_status(tr!(app, "ui.plugin_cloud_pieces_wait").to_owned(), true);
+        return;
+    }
     if pressed && let Some(command) = entry.host_command() {
         app.start(command);
         return;
     }
-    if pressed && (entry.picks_cloud_points() || entry.drags_clouds() || entry.takes_cloud_area()) {
+    if pressed && (entry.picks_cloud_points() || entry.drags_clouds() || entry.takes_cloud_area() || entry.takes_cloud_pieces()) {
         crate::plugin_cloud_pick::toggle(app, &plugin, entry);
         return;
     }
@@ -3276,6 +3296,8 @@ pub(crate) fn poll(app: &mut SolveApp) {
                     continue;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // Nothing will answer this run: a mode waiting for it must not wait on.
+                    crate::plugin_cloud_pick::finished(app, run.serial, &json!({"ok": false}));
                     app.set_status(tr!(app, "ui.plugin_no_result").to_owned(), true);
                     continue;
                 }

@@ -148,7 +148,7 @@ fn an_insert_names_what_the_file_lacks() {
 #[test]
 fn an_agents_long_cloud_commands_compute_ahead_and_those_of_the_selection_do_not() {
     use crate::control_job::computes_ahead;
-    for id in ["pointcloud.merge", "pointcloud.normals"] {
+    for id in ["pointcloud.merge", "pointcloud.normals", "pointcloud.denoise", "pointcloud.components"] {
         assert!(computes_ahead(id, &json!({"clouds": ["a", "b"]})), "{id}");
     }
     for id in ["pointcloud.select", "pointcloud.apply_selection", "pointcloud.export"] {
@@ -182,8 +182,140 @@ fn a_job_survives_another_design_being_shown() {
         h.frame_with(vec![]);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(h.app.tree.cloud_job.is_some() && h.app.session.doc.point_clouds.is_empty(), "{:?}", h.app.status);
+    assert!(h.app.tree.cloud_job.is_none() && h.app.tree.cloud_ready.len() == 1, "{:?}", h.app.status);
+    assert!(h.app.session.doc.point_clouds.is_empty());
     crate::documents::switch(&mut h.app, 0);
     wait(&mut h);
+    assert!(h.app.tree.cloud_ready.is_empty());
     assert_eq!(names(&h), "ABCMerged", "{:?}", h.app.status);
+}
+
+/// A second design, shown, with the first one's merge of A and B under way.
+fn merging_away() -> Harness {
+    let (mut h, ids) = design();
+    h.app.apply_off_thread = Some(Duration::ZERO);
+    crate::documents::open_tab(&mut h.app, solidcraft_engine::Session::default()).unwrap();
+    crate::documents::switch(&mut h.app, 0);
+    h.settle();
+    h.app.tree.picked_clouds = ids[..2].to_vec();
+    h.app.start("pointcloud.merge");
+    crate::point_cloud_merge_ui::run(&mut h.app);
+    crate::documents::switch(&mut h.app, 1);
+    h
+}
+
+fn until_waiting(h: &mut Harness) {
+    for _ in 0..2000 {
+        h.frame_with(vec![]);
+        if !h.app.tree.cloud_ready.is_empty() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the merge never waited: {:?}", h.app.status);
+}
+
+fn said(h: &Harness) -> String {
+    format!("{:?}", h.app.status)
+}
+
+#[test]
+fn a_waiting_merge_holds_no_other_work_back() {
+    let mut h = merging_away();
+    until_waiting(&mut h);
+    let path = std::env::temp_dir().join(format!("cloud-job-second-{}.xyz", std::process::id()));
+    std::fs::write(&path, "1 1 1\n2 2 2\n").unwrap();
+    h.app.run("pointcloud.insert", json!({"path": path, "name": "D"})).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let into = got.clone();
+    super::start(&mut h.app, "pointcloud.export", json!({ "path": path }), "Export".into(), Box::new(move |_, r| *into.borrow_mut() = Some(r)));
+    wait(&mut h);
+    assert_eq!(got.borrow_mut().take().unwrap().unwrap()["files"][0]["points"], 2);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(h.app.tree.cloud_ready.len(), 1);
+    crate::documents::switch(&mut h.app, 0);
+    h.frames(3);
+    assert_eq!(names(&h), "ABCMerged", "{:?}", h.app.status);
+}
+
+#[test]
+fn a_waiting_merge_is_given_up_when_its_design_closes() {
+    let mut h = merging_away();
+    until_waiting(&mut h);
+    crate::documents::close(&mut h.app, 0, true);
+    h.frames(3);
+    assert!(h.app.tree.cloud_ready.is_empty());
+    assert!(said(&h).contains("its design was closed"), "{}", said(&h));
+    assert!(h.app.session.doc.point_clouds.is_empty(), "nothing reached the other design");
+}
+
+#[test]
+fn a_design_changed_during_its_merge_keeps_the_change_and_says_why_nothing_merged() {
+    let (mut h, ids) = design();
+    h.app.apply_off_thread = Some(Duration::ZERO);
+    h.app.tree.picked_clouds = ids[..2].to_vec();
+    h.app.start("pointcloud.merge");
+    crate::point_cloud_merge_ui::run(&mut h.app);
+    h.app.run("pointcloud.edit", json!({"cloud": ids[2], "name": "Z"})).unwrap();
+    wait(&mut h);
+    assert_eq!(names(&h), "ABZ");
+    let error = h.app.tree.cloud_merge.as_ref().and_then(|d| d.error()).unwrap_or_default();
+    assert!(error.contains("changed"), "{error}");
+}
+
+#[test]
+fn a_merge_that_failed_while_away_says_so_at_once() {
+    let (mut h, _) = design();
+    h.app.apply_off_thread = Some(Duration::ZERO);
+    crate::documents::open_tab(&mut h.app, solidcraft_engine::Session::default()).unwrap();
+    crate::documents::switch(&mut h.app, 0);
+    h.settle();
+    super::start(&mut h.app, "pointcloud.merge", json!({"clouds": ["none", "other"]}), "Merge".into(), Box::new(|_, _| {}));
+    crate::documents::switch(&mut h.app, 1);
+    for _ in 0..2000 {
+        h.frame_with(vec![]);
+        if h.app.tree.cloud_job.is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(h.app.tree.cloud_job.is_none() && h.app.tree.cloud_ready.is_empty());
+    assert!(said(&h).contains("failed") && said(&h).contains("no point cloud"), "{}", said(&h));
+}
+
+#[test]
+fn quitting_over_a_merge_under_way_or_waiting_asks_first() {
+    let mut h = merging_away();
+    let ask = |h: &mut Harness| {
+        crate::documents::request_quit(&mut h.app);
+        h.app.docs.quit_over_work
+    };
+    assert!(ask(&mut h), "under way");
+    assert!(!h.app.quit_requested && h.app.docs.quitting.is_none());
+    crate::documents::answer_work_prompt(&mut h.app, false);
+    assert!(!h.app.quit_requested && !h.app.docs.quit_over_work);
+    until_waiting(&mut h);
+    assert!(ask(&mut h), "waiting for its design");
+    h.frames(2);
+    assert!(h.widget("Keep Open").is_some() && h.widget("Quit Anyway").is_some(), "the question is shown");
+    crate::documents::answer_work_prompt(&mut h.app, true);
+    // On to what quitting asks anyway, about unsaved designs.
+    assert!(!h.app.docs.quit_over_work);
+    assert!(h.app.quit_requested || h.app.docs.quitting.is_some());
+}
+
+#[test]
+fn quitting_over_an_export_under_way_asks_first() {
+    let (mut h, _) = design();
+    h.app.apply_off_thread = Some(Duration::ZERO);
+    let path = std::env::temp_dir().join(format!("cloud-job-quit-{}.xyz", std::process::id()));
+    super::start(&mut h.app, "pointcloud.export", json!({ "path": path }), "Export".into(), Box::new(|_, _| {}));
+    crate::documents::request_quit(&mut h.app);
+    assert!(h.app.docs.quit_over_work && !h.app.quit_requested);
+    crate::documents::answer_work_prompt(&mut h.app, false);
+    wait(&mut h);
+    crate::documents::request_quit(&mut h.app);
+    assert!(!h.app.docs.quit_over_work, "nothing left to ask about");
+    let _ = std::fs::remove_file(&path);
 }

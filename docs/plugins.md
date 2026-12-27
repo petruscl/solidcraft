@@ -219,7 +219,7 @@ exactly one plugin `.zip` among the release's files, in a stable, versioned rele
 repository's own release downloads. Missing or ambiguous packages are refused; source archives are not installed.
 GitHub lists a SHA256 digest for each file and the download must match it, as for plugin updates.
 One confirmation screen shows its name, version, summary, requested permissions and entry placements.
-Object entries in `runtime.entries` may include optional `title` (1..80 characters) and
+A plugin declares 1 to 48 entries in `runtime.entries`. Object entries in `runtime.entries` may include optional `title` (1..80 characters) and
 `description` (at most 240 characters). Both are trimmed plain text; control characters are
 refused. Plugins supply their own translated text, as with other labels. The install review
 shows the title and description, falling back to the entry id when no title is supplied.
@@ -584,6 +584,20 @@ A command entry whose root `input_schema` says `"x-solidcraft-cloud-area": "rect
 ```
 
 `op` is `add` with Shift held and `subtract` with Ctrl. The entry usually hands these to `pointcloud.select`, which keeps the selection the view highlights until the points change; `pointcloud.apply_selection` then erases, keeps or splits it in one undo step; points a filter hides are never erased, and `hidden_kept` counts those that stayed.
+
+`"x-solidcraft-cloud-area": "brush"` paints instead of outlining. A drag, or a click, adds what it covers to the selection, Ctrl takes it out, and a card under the view sets the brush size. Each stroke runs the entry with `{"area": {"clouds", "view", "path", "radius", "size", "op"}}`, which are `pointcloud.select`'s: `path` in the same coordinates as a polygon, `radius` in logical pixels and `size` the view's width and height in those pixels. `"x-solidcraft-cloud-front": "<storage key>"` on a brush entry names the value of the plugin's user storage that, when true, makes the preview of a stroke show only the front surface, as the entry is expected to pass `visible_only` then.
+
+### Selecting loose pieces of point clouds
+
+A command entry whose root `input_schema` says `"x-solidcraft-cloud-pieces": true` finds loose pieces. Its button starts a mode with a card under the view: the gap, a choice of Clicked Piece, All but Largest or Small Pieces, and for the last the most points. Every change runs the entry, one run at a time, with:
+
+```json
+{"pieces": {"clouds": [2], "gap": 1.5, "mode": "clicked", "seeds": [{"cloud": 2, "point_index": 41, "op": "replace"}]}}
+```
+
+`mode` is `clicked`, `except-largest` or `smaller` (with `smaller_than`). `seeds` holds the clicks, at most 500, and `pointcloud.components` takes them as they are. Before each run of `clicked` with seeds the window puts back the selection there was before the first click, so the result does not depend on the gaps tried on the way. A change of the points (erase, split, undo) or of the selection by anything else forgets the clicks. While a run is under way or a change waits, the buttons of the plugin that act at once (`"x-solidcraft-dialog": false`) are refused with a message and the card says it is working. `gap` is absent in the first run. The entry answers with `{"pieces": {"gap", "suggested_gap", "total", "selected"}}`, usually from `pointcloud.components`; `selected` is the count of points selected and `total` the number of pieces.
+
+While Space is held the left button moves the view and no cloud tool takes it: a stroke in progress is sent first and a polygon keeps its corners until the view moves.
 
 ### Moving point clouds in the viewport
 

@@ -17,6 +17,16 @@
 //! coordinates, as `pointcloud.select` takes them, and `"add"` with Shift held, `"subtract"` with
 //! Ctrl, else `"replace"`. Orbiting or zooming drops an open outline.
 //!
+//! `"brush"` paints instead: a drag (or a click) adds what it covers to the selection, or takes it
+//! out with Ctrl, a bar sets its size, and the entry runs with `{"area": {"clouds", "view", "path",
+//! "radius", "size", "op"}}` ([`crate::plugin_cloud_tools`]).
+//!
+//! An entry that says `"x-solidcraft-cloud-pieces": true` finds loose pieces: a card under the view
+//! sets the gap and what to select, a click takes a point's piece, and each change runs the entry
+//! with `{"pieces": {...}}`.
+//!
+//! While Space is held the left button moves the view, and no tool here takes it.
+//!
 //! The points `pointcloud.select` picked are highlighted over the view, in the mode or out of it.
 //!
 //! A pick entry's result may also carry `pairs`, a list of `{"label", "text", "worst"?}` listed along
@@ -109,6 +119,11 @@ pub(crate) struct CloudPick {
     workspace: Option<String>,
     /// The keys held, as of the last frame: they say what an area does to the selection.
     modifiers: egui::Modifiers,
+    /// Space was held, which moves the view: no click or drag is the mode's.
+    space: bool,
+    /// The brush of a brush entry, and the panel of a pieces entry.
+    pub(crate) brush: crate::plugin_cloud_tools::Brush,
+    pub(crate) pieces: Option<crate::plugin_cloud_tools::Pieces>,
 }
 
 #[derive(Debug)]
@@ -167,11 +182,17 @@ pub(crate) fn toggle(app: &mut SolveApp, plugin: &Listed, entry: &Entry) {
     let title = crate::plugin_menu::command_title(plugin, entry);
     let drags = entry.drags_clouds();
     let areas = entry.cloud_area_shape();
-    let start = if areas.is_some() {
+    let pieces = entry.takes_cloud_pieces();
+    // A mode that only picks points takes the screen for itself.
+    let points = !drags && areas.is_none() && !pieces;
+    let start = if pieces {
+        tr!(app, "ui.plugin_cloud_pieces_start", name = title.as_str())
+    } else if areas.is_some() {
         match areas {
             Some("rectangle") => tr!(app, "ui.plugin_cloud_rectangle_start", name = title.as_str()),
             Some("polygon") => tr!(app, "ui.plugin_cloud_polygon_start", name = title.as_str()),
             Some("freehand") => tr!(app, "ui.plugin_cloud_freehand_start", name = title.as_str()),
+            Some("brush") => tr!(app, "ui.plugin_cloud_brush_start", name = title.as_str()),
             _ => tr!(app, "ui.plugin_cloud_area_start", name = title.as_str()),
         }
     } else if drags {
@@ -199,12 +220,18 @@ pub(crate) fn toggle(app: &mut SolveApp, plugin: &Listed, entry: &Entry) {
         escape: entry.input_schema["x-solidcraft-cloud-escape"].as_str().filter(|name| plugin.entries.iter().any(|e| e.name == *name)).map(str::to_owned),
         areas,
         outline: None,
-        hide_browser: !drags && areas.is_none(),
-        hide_gizmo: !drags && areas.is_none(),
+        hide_browser: points,
+        hide_gizmo: points,
         workspace: crate::plugin_workspaces::active_id(app).map(str::to_owned),
         modifiers: egui::Modifiers::NONE,
+        space: false,
+        brush: Default::default(),
+        pieces: pieces.then(Default::default),
     });
-    if !drags && areas.is_none() {
+    if pieces {
+        send_pieces(app);
+    }
+    if points {
         let shown: Vec<ObjectId> = solidcraft_engine::view::shown_point_clouds(&app.session).map(|c| c.id).collect();
         let split = split(app);
         if let Some(pick) = &mut app.plugin_menu.cloud_pick {
@@ -270,7 +297,7 @@ pub(crate) fn hides_gizmo(app: &SolveApp) -> bool {
 
 /// Whether an outline is being drawn, which Esc drops first.
 pub(crate) fn drawing(app: &SolveApp) -> bool {
-    current(app).is_some_and(|p| p.outline.is_some())
+    current(app).is_some_and(|p| p.outline.is_some() || p.brush.painting())
 }
 
 /// Bring the Browser (`at[0]`) or the orbit gizmo (`at[1]`) back, or take it off again, for the
@@ -352,6 +379,7 @@ pub(crate) fn paint(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
             "rectangle" => tr!(app, "ui.plugin_cloud_rectangle_mode", count = count),
             "polygon" => tr!(app, "ui.plugin_cloud_polygon_mode", count = count),
             "freehand" => tr!(app, "ui.plugin_cloud_freehand_mode", count = count),
+            "brush" => tr!(app, "ui.plugin_cloud_brush_mode", count = count),
             _ => tr!(app, "ui.plugin_cloud_area_mode", count = count),
         };
         let at = egui::pos2(proj.rect.center().x, proj.rect.top() + 14.0);
@@ -360,6 +388,9 @@ pub(crate) fn paint(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
         let frame = egui::Rect::from_center_size(at, galley.size() + egui::vec2(16.0, 8.0));
         painter.rect_filled(frame, 4.0, egui::Color32::from_black_alpha(190));
         painter.galley(frame.min + egui::vec2(8.0, 4.0), galley, egui::Color32::WHITE);
+    }
+    if pick.areas == Some("brush") {
+        crate::plugin_cloud_tools::paint(app, &pick.brush, painter, proj);
     }
     paint_split(app, painter, proj, pick);
     for marker in pick.markers.iter().filter(|m| !hidden_in_view(app, m.cloud)) {
@@ -375,6 +406,8 @@ pub(crate) fn paint(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     }
 }
 
+/// The color selected points are drawn in.
+pub(crate) const SELECTED: egui::Color32 = egui::Color32::from_rgb(255, 196, 0);
 /// The most dots the selection highlight draws.
 const HIGHLIGHT: usize = 100_000;
 
@@ -389,7 +422,7 @@ fn paint_selection(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
             if let Some(at) = c.world_point(k).and_then(|p| proj.to_screen(p))
                 && proj.rect.contains(at)
             {
-                mesh.add_colored_rect(egui::Rect::from_center_size(at, egui::vec2(size, size)), egui::Color32::from_rgb(255, 196, 0));
+                mesh.add_colored_rect(egui::Rect::from_center_size(at, egui::vec2(size, size)), SELECTED);
             }
         }
     }
@@ -420,6 +453,9 @@ pub(crate) fn absorb(app: &mut SolveApp, reply: &Value) {
     }
     if let Some(preview) = result.get("preview") {
         pick.preview = placement(preview);
+    }
+    if let Some(pieces) = &mut pick.pieces {
+        pieces.absorb(&result["pieces"]);
     }
     if result["done"] == json!(true) {
         end(app);
@@ -488,7 +524,7 @@ fn paint_split(app: &SolveApp, painter: &egui::Painter, proj: &Proj, pick: &Clou
         }
     }
     // In a temporary mode these are on its ribbon, not over the view.
-    if left_half(app, pick) && !pick.drags && pick.areas.is_none() && app.plugin_menu.mode.is_none() {
+    if left_half(app, pick) && !pick.drags && pick.areas.is_none() && pick.pieces.is_none() && app.plugin_menu.mode.is_none() {
         let [browser, gizmo] = view_buttons(proj.rect);
         let browser_text = if hides_browser(app) { tr!(app, "ui.plugin_cloud_show_browser") } else { tr!(app, "ui.plugin_cloud_hide_browser") };
         let gizmo_text = if hides_gizmo(app) { tr!(app, "ui.plugin_cloud_show_gizmo") } else { tr!(app, "ui.plugin_cloud_hide_gizmo") };
@@ -539,6 +575,7 @@ pub(crate) fn step_back_on_escape(app: &mut SolveApp, ctx: &egui::Context) -> bo
     if drawing(app) {
         if let Some(pick) = &mut app.plugin_menu.cloud_pick {
             pick.outline = None;
+            pick.brush.cancel();
         }
     } else if app.session.cloud_selection.count(&app.session.doc.point_clouds) > 0 {
         // As Clear Selection does.
@@ -623,8 +660,17 @@ pub(crate) fn cancel_on_escape(app: &mut SolveApp, ctx: &egui::Context) -> bool 
 
 /// Ends the mode when something else takes the viewport.
 pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
+    // What the window shows says what is in front, for a selection of visible points only.
+    if let Some(rect) = app.viewport.rect {
+        app.session.cloud_view = Some(view_of(&crate::viewport::projection(app, rect)));
+    }
     if let Some(pick) = &mut app.plugin_menu.cloud_pick {
         pick.modifiers = ctx.input(|i| i.modifiers);
+        pick.space = ctx.input(|i| i.key_down(egui::Key::Space));
+        let idle = pick.waiting.is_empty();
+        if let Some(pieces) = pick.pieces.as_mut().filter(|_| pick.session == app.session.uid) {
+            pieces.check(&app.session.doc.point_clouds, app.session.cloud_selection.revision, idle);
+        }
     }
     let Some(pick) = &app.plugin_menu.cloud_pick else { return };
     let enabled = crate::plugins::enabled(app, &pick.plugin);
@@ -661,9 +707,11 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     }
     if let (Some(rect), Some(at)) = (app.viewport.rect, ctx.pointer_hover_pos())
         && rect.contains(at)
+        && !app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.space)
     {
         ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
     }
+    cards(app, ctx);
 }
 
 /// Takes a primary click in the view while the mode is on. Returns whether it did: a click that
@@ -673,7 +721,12 @@ pub(crate) fn click(app: &mut SolveApp, proj: &Proj, pos: egui::Pos2, hits: &[Hi
     if pick.session != app.session.uid || app.tool.is_some() || app.dialog.is_some() {
         return false;
     }
-    if pick.drags {
+    // A click while Space holds the view is navigation's.
+    if pick.drags || pick.space {
+        return true;
+    }
+    if pick.areas == Some("brush") {
+        dab(app, proj, pos);
         return true;
     }
     if pick.areas.is_some() {
@@ -703,6 +756,13 @@ pub(crate) fn click(app: &mut SolveApp, proj: &Proj, pos: egui::Pos2, hits: &[Hi
         app.set_status(tr!(app, "ui.plugin_cloud_pick_miss").to_owned(), true);
         return true;
     };
+    if let Some(pick) = &app.plugin_menu.cloud_pick
+        && pick.pieces.is_some()
+    {
+        let held = pick.modifiers;
+        piece_clicked(app, cloud, index, held.shift, held.command || held.ctrl);
+        return true;
+    }
     let at = pos - proj.rect.min;
     let params = json!({"pick": {
         "cloud": cloud,
@@ -719,8 +779,104 @@ pub(crate) fn click(app: &mut SolveApp, proj: &Proj, pos: egui::Pos2, hits: &[Hi
     true
 }
 
+/// Whether the brush takes only the front surface, as the entry's plugin stores it.
+fn front_only(app: &SolveApp) -> bool {
+    let Some(pick) = current(app) else { return false };
+    let key = app
+        .plugin_menu
+        .listed
+        .iter()
+        .find(|p| p.id == pick.plugin)
+        .and_then(|p| p.entries.iter().find(|e| e.name == pick.entry))
+        .and_then(|e| e.cloud_front_key());
+    key.is_some_and(|key| solidcraft_engine::plugin::stored_flag(&app.session, &pick.plugin, key))
+}
+
+/// Starts the brush's stroke at `at`: with Ctrl it takes points out, else it adds them.
+fn brush_begin(app: &mut SolveApp, proj: &Proj, at: egui::Pos2) {
+    let front = front_only(app);
+    let Some(mut pick) = app.plugin_menu.cloud_pick.take() else { return };
+    let remove = (pick.modifiers.command || pick.modifiers.ctrl) && !pick.modifiers.shift;
+    crate::plugin_cloud_tools::begin(app, &mut pick.brush, proj, at, front, remove);
+    app.plugin_menu.cloud_pick = Some(pick);
+}
+
+fn brush_end(app: &mut SolveApp) {
+    let Some(mut pick) = app.plugin_menu.cloud_pick.take() else { return };
+    let params = crate::plugin_cloud_tools::finish(app, &mut pick.brush);
+    app.plugin_menu.cloud_pick = Some(pick);
+    if let Some(params) = params {
+        queue(app, params);
+    }
+}
+
+/// A click of the brush: one dot of it.
+fn dab(app: &mut SolveApp, proj: &Proj, at: egui::Pos2) {
+    brush_begin(app, proj, at);
+    brush_end(app);
+}
+
+/// Runs the pieces entry with what the panel shows, or marks it to run once the run under way is
+/// answered.
+fn send_pieces(app: &mut SolveApp) {
+    let Some(pick) = &mut app.plugin_menu.cloud_pick else { return };
+    let idle = pick.waiting.is_empty();
+    let Some(pieces) = &mut pick.pieces else { return };
+    if !idle {
+        pieces.dirty = true;
+        return;
+    }
+    pieces.check(&app.session.doc.point_clouds, app.session.cloud_selection.revision, true);
+    // The clicks are worked out from the selection there was before them.
+    if let Some(base) = pieces.base() {
+        app.session.cloud_selection.restore(base);
+    }
+    pieces.saw(app.session.cloud_selection.revision);
+    let Some(params) = app.plugin_menu.cloud_pick.as_ref().and_then(|p| p.pieces.as_ref()).map(|p| p.params(app)) else { return };
+    if queue(app, params)
+        && let Some(serial) = crate::plugin_menu::last_panel_run(app)
+    {
+        app.plugin_menu.pieces_runs.push(serial);
+    }
+}
+
+/// Whether the pieces are still being worked out for the plugin `plugin`: a run is under way or a
+/// change waits for it, so the selection is not yet the one the panel shows.
+pub(crate) fn pieces_busy(app: &mut SolveApp, plugin: &str) -> bool {
+    let menu = &mut app.plugin_menu;
+    menu.forget_answered_pieces();
+    !menu.pieces_runs.is_empty()
+        || menu.cloud_pick.as_ref().is_some_and(|p| p.plugin == plugin && p.session == app.session.uid && p.pieces.as_ref().is_some_and(|x| x.dirty))
+}
+
+/// Whether a drag with Ctrl belongs to a selection tool, which takes points out with it, rather
+/// than to orbiting.
+pub(crate) fn takes_ctrl_drag(app: &SolveApp) -> bool {
+    app.tool.is_none() && app.dialog.is_none() && current(app).is_some_and(|p| matches!(p.areas, Some("brush" | "rectangle" | "freehand" | "any")))
+}
+
+/// The card of the brush or of the pieces, under the view.
+fn cards(app: &mut SolveApp, ctx: &egui::Context) {
+    let Some(rect) = app.viewport.rect else { return };
+    let Some(pick) = current(app) else { return };
+    if pick.areas == Some("brush") {
+        crate::plugin_cloud_tools::brush_card(app, ctx, rect);
+    } else if pick.pieces.is_some() {
+        let busy = !pick.waiting.is_empty();
+        let Some(mut pieces) = app.plugin_menu.cloud_pick.as_mut().and_then(|p| p.pieces.take()) else { return };
+        let busy = busy || pieces.dirty;
+        let changed = crate::plugin_cloud_tools::pieces_card(app, ctx, rect, &mut pieces, busy);
+        if let Some(pick) = &mut app.plugin_menu.cloud_pick {
+            pick.pieces = Some(pieces);
+        }
+        if changed {
+            send_pieces(app);
+        }
+    }
+}
+
 /// The view-projection, row-major.
-fn view_of(proj: &Proj) -> [f64; 16] {
+pub(crate) fn view_of(proj: &Proj) -> [f64; 16] {
     let columns = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)].map(|axis| proj.vp.apply(axis));
     let origin = proj.vp.apply(Vec3::ZERO);
     std::array::from_fn(|i| {
@@ -782,6 +938,33 @@ fn finish_area(app: &mut SolveApp) {
     queue(app, json!({"area": {"clouds": clouds, "view": outline.view, "polygon": polygon, "op": op}}));
 }
 
+/// A drag of the brush: a stroke. When navigation takes the pointer (Space held), what was painted
+/// is sent and the view moves.
+fn brush_drag(app: &mut SolveApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Response, free: bool) {
+    let (at, down, press) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.press_origin()));
+    let painting = app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.brush.painting());
+    if !painting {
+        if free
+            && resp.drag_started_by(egui::PointerButton::Primary)
+            && let Some(press) = press.filter(|p| proj.rect.contains(*p))
+        {
+            brush_begin(app, proj, press);
+        } else {
+            return;
+        }
+    }
+    let Some(mut pick) = app.plugin_menu.cloud_pick.take() else { return };
+    if free && let Some(at) = at.filter(|p| p.is_finite()) {
+        crate::plugin_cloud_tools::extend(app, &mut pick.brush, at);
+        // The preview of a large design appears once its grid is built.
+        ui.ctx().request_repaint();
+    }
+    app.plugin_menu.cloud_pick = Some(pick);
+    if !down || !free {
+        brush_end(app);
+    }
+}
+
 /// A drag in an area mode: a freehand outline.
 fn stroke(app: &mut SolveApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Response, free: bool) {
     let (at, down, press) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.press_origin()));
@@ -793,6 +976,15 @@ fn stroke(app: &mut SolveApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Response,
         && let Some(outline) = outline(app, proj)
     {
         (outline.corners, outline.stroke) = (vec![press], true);
+    }
+    // Navigation took the drag (Space held): the outline was drawn for a view that is moving.
+    if !free {
+        if let Some(pick) = &mut app.plugin_menu.cloud_pick
+            && pick.outline.as_ref().is_some_and(|o| o.stroke)
+        {
+            pick.outline = None;
+        }
+        return;
     }
     let Some(outline) = app.plugin_menu.cloud_pick.as_mut().and_then(|p| p.outline.as_mut()).filter(|o| o.stroke) else { return };
     if shape == "rectangle" {
@@ -824,6 +1016,16 @@ pub(crate) fn preview_transform(app: &SolveApp, cloud: ObjectId) -> Option<Mat> 
 /// Follows a left drag while a move entry's mode is on; `free` is false while the view is being
 /// navigated. Returns whether the mode is on, so the view starts no box selection.
 pub(crate) fn drag(app: &mut SolveApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Response, free: bool) -> bool {
+    if app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.pieces.is_some() && p.session == app.session.uid) && app.tool.is_none() && app.dialog.is_none() {
+        return true;
+    }
+    if app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.areas == Some("brush") && p.session == app.session.uid)
+        && app.tool.is_none()
+        && app.dialog.is_none()
+    {
+        brush_drag(app, ui, proj, resp, free);
+        return true;
+    }
     if app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.areas.is_some() && p.session == app.session.uid)
         && app.tool.is_none()
         && app.dialog.is_none()
@@ -969,6 +1171,30 @@ pub(crate) fn with_sides(app: &SolveApp, mut params: Value) -> Value {
     params
 }
 
+/// The pieces panel's click on a point: `add` and `remove` as Shift and Ctrl are held.
+pub(crate) fn piece_clicked(app: &mut SolveApp, cloud: ObjectId, index: usize, add: bool, remove: bool) {
+    let session = &app.session;
+    let Some(pick) = &mut app.plugin_menu.cloud_pick else { return };
+    let idle = pick.waiting.is_empty();
+    let Some(pieces) = &mut pick.pieces else { return };
+    pieces.check(&session.doc.point_clouds, session.cloud_selection.revision, idle);
+    let Some(found) = session.doc.point_clouds.iter().find(|c| c.id == cloud) else { return };
+    if pieces.click(found, &session.cloud_selection, index, add, remove) {
+        send_pieces(app);
+    } else {
+        app.set_status(tr!(app, "ui.plugin_cloud_pieces_most").to_owned(), true);
+    }
+}
+
+/// A change in the pieces card, as its controls make it.
+#[cfg(test)]
+pub(crate) fn change_pieces(app: &mut SolveApp, change: impl FnOnce(&mut crate::plugin_cloud_tools::Pieces)) {
+    if let Some(pieces) = app.plugin_menu.cloud_pick.as_mut().and_then(|p| p.pieces.as_mut()) {
+        change(pieces);
+        send_pieces(app);
+    }
+}
+
 fn queue(app: &mut SolveApp, params: Value) -> bool {
     let Some(entry) = app.plugin_menu.cloud_pick.as_ref().map(|p| p.entry.clone()) else { return false };
     queue_entry(app, &entry, params)
@@ -993,18 +1219,29 @@ fn queue_entry(app: &mut SolveApp, entry: &str, params: Value) -> bool {
 /// Shows the `status` of a queued run. Failures are reported as any panel action's.
 pub(crate) fn finished(app: &mut SolveApp, serial: u64, reply: &Value) {
     crate::plugin_mode::finished(app, serial, reply);
-    if app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.waiting.contains(&serial)) {
-        absorb(app, reply);
-    }
     let Some(pick) = &mut app.plugin_menu.cloud_pick else { return };
     let Some(at) = pick.waiting.iter().position(|s| *s == serial) else { return };
+    // Answered before the reply is read: a reply that ends the picking hands the mode what is
+    // still awaited, and this one no longer is.
     pick.waiting.remove(at);
+    absorb(app, reply);
+    let Some(pick) = &mut app.plugin_menu.cloud_pick else { return };
+    // What the run selected is the panel's own change.
+    if pick.session == app.session.uid
+        && let Some(pieces) = &mut pick.pieces
+    {
+        pieces.saw(app.session.cloud_selection.revision);
+    }
     // The design now says where the dragged cloud is, moved or refused.
     if pick.waiting.is_empty() {
         pick.drag = pick.drag.take().filter(|d| !d.sent);
     }
+    let again = pick.waiting.is_empty() && pick.pieces.as_mut().is_some_and(|p| std::mem::take(&mut p.dirty));
     if let Some(status) = entry_status(reply) {
         app.set_localized_status(status, false);
+    }
+    if again {
+        send_pieces(app);
     }
 }
 

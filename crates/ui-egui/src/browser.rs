@@ -541,6 +541,8 @@ pub struct TreeState {
     pub(crate) cloud_merge: Option<crate::point_cloud_merge_ui::Dialog>,
     /// The merge or export running off the window thread.
     pub(crate) cloud_job: Option<crate::point_cloud_job::Job>,
+    /// Merges ready while another design is shown, each applied when its own is.
+    pub(crate) cloud_ready: Vec<crate::point_cloud_job::Job>,
     /// The Export Point Clouds dialog, while it is open.
     pub(crate) cloud_export: Option<crate::point_cloud_export_ui::Dialog>,
     /// The cloud a Shift+click ranges from.

@@ -1679,6 +1679,9 @@ pub struct Session {
     pub selection: Vec<Sel>,
     /// Points picked out of point clouds (`pointcloud.select`): view state only.
     pub cloud_selection: cmd::CloudSelection,
+    /// The row-major view-projection the window shows point clouds with, which says what is in
+    /// front for a selection of visible points only. `None` without a window.
+    pub cloud_view: Option<[f64; 16]>,
     /// Every shown body of the design is selected: "select all" in the body scope is a *scope*
     /// rather than a list of 56,100 names. [`Session::selected_items`] resolves it where an
     /// operation needs the bodies; code that only asks whether anything is selected reads
@@ -2899,6 +2902,7 @@ impl Session {
             selection: Vec::new(),
             selection_all_bodies: false,
             cloud_selection: Default::default(),
+            cloud_view: None,
             path: None,
             source_path: None,
             ids: solidcraft_doc::ids::IdSource::from_entropy(),
@@ -6880,6 +6884,7 @@ impl Session {
             selection: self.selection.clone(),
             selection_all_bodies: self.selection_all_bodies,
             cloud_selection: self.cloud_selection.clone(),
+            cloud_view: self.cloud_view,
             path: None,
             source_path: self.path.clone().or_else(|| self.source_path.clone()),
             ids: self.ids.clone(),
@@ -7170,6 +7175,7 @@ impl Session {
             selection: Vec::new(),
             selection_all_bodies: false,
             cloud_selection: Default::default(),
+            cloud_view: None,
             path: self.path.clone(),
             source_path: self.path.clone().or_else(|| self.source_path.clone()),
             ids: self.ids.clone(),

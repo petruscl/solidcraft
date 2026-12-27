@@ -24,17 +24,21 @@ mod trim_points;
 mod cloud_normals;
 #[path = "point_cloud_reorder.rs"]
 mod reorder_clouds;
+#[path = "point_cloud_components.rs"]
+mod cloud_components;
+#[path = "point_cloud_denoise.rs"]
+mod cloud_denoise;
 use crate::params::{bad, bool_, str_};
 use crate::schema::point_cloud::{
     PointCloudApplySelectionParams, PointCloudApplySelectionResult, PointCloudNormalsParams, PointCloudNormalsResult, PointCloudReorderParams, PointCloudReorderResult, PointCloudDeleteParams, PointCloudDeleteResult, PointCloudDenoiseParams,
     PointCloudEditParams, PointCloudEditResult, PointCloudExportParams, PointCloudExportResult, PointCloudRestoreParams, PointCloudRestoreResult, PointCloudFilter, PointCloudFilterKeeps, PointCloudInfo, PointCloudInsertParams,
     PointCloudInsertResult, PointCloudListParams, PointCloudListResult, PointCloudMergeParams, PointCloudMergeResult, PointCloudProperty,
-    PointCloudReloadParams, PointCloudReloadResult, PointCloudSampleParams, PointCloudSampleResult, PointCloudSelectParams, PointCloudSelectResult,
+    PointCloudComponentsParams, PointCloudComponentsResult, PointCloudDenoiseResult, PointCloudReloadParams, PointCloudReloadResult, PointCloudSampleParams, PointCloudSampleResult, PointCloudSelectParams, PointCloudSelectResult,
     PointCloudTrimParams, PointCloudTrimResult,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
-pub use select_points::{CloudSelected, CloudSelection};
+pub use select_points::{CloudSelected, CloudSelection, ScreenGrid};
 
 const INSERT_CONTRACT: TypedContract<PointCloudInsertParams> = TypedContract::new();
 const EDIT_CONTRACT: TypedContract<PointCloudEditParams> = TypedContract::new();
@@ -45,6 +49,7 @@ const SAMPLE_CONTRACT: TypedContract<PointCloudSampleParams> = TypedContract::ne
 
 const TRIM_CONTRACT: TypedContract<PointCloudTrimParams> = TypedContract::new();
 const DENOISE_CONTRACT: TypedContract<PointCloudDenoiseParams> = TypedContract::new();
+const COMPONENTS_CONTRACT: TypedContract<PointCloudComponentsParams> = TypedContract::new();
 
 const MERGE_CONTRACT: TypedContract<PointCloudMergeParams> = TypedContract::new();
 const REORDER_CONTRACT: TypedContract<PointCloudReorderParams> = TypedContract::new();
@@ -59,6 +64,8 @@ const MAX_OUTLINE: usize = 2000;
 
 /// The most points one `pointcloud.sample` returns: its reply fits a plugin's 1 MiB JSON limit.
 const MAX_SAMPLE: usize = 10_000;
+/// The most places of a brush path, and values of a property selection.
+const MAX_PATH: usize = 4_000;
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("pointcloud.insert", "Insert Point Cloud", crate::checked!("pointcloud.insert", insert)).begins_edit()
@@ -112,24 +119,31 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("edit")
         .contract(&NORMALS_CONTRACT)
         .output(output_schema_for::<PointCloudNormalsResult>)
-        .params("clouds: [id or name, …]; radius?: mm (the neighborhood fitted, default each point's 16 nearest); recompute?: bool (compute anew where there are normals; default false: they are kept, and corrected if they had not been turned with the up axis); orient?: bool (turn neighbors to the same side, each unconnected group outward or up; default true); flip?: bool (point them the other way) → clouds: [{cloud, name, action: computed|kept|corrected|flipped|unconfirmed, points, radius (mm actually used: less than the given one where the 48-neighbor limit shortens it), computed (share of points with a normal), oriented (share whose side was told, outward or up), groups, without_normal}], warnings; one undo step"),
+        .params("clouds: [id or name, …]; radius?: mm (the neighborhood fitted, default each point's 16 nearest); recompute?: bool (compute anew where there are normals; default false: they are kept, and corrected if they had not been turned with the up axis); orient?: bool (turn neighbors to the same side, each unconnected group outward or up; default true); flip?: bool (point them the other way) → clouds: [{cloud, name, action: computed|kept|corrected|flipped|unconfirmed, points, radius (mm, typical: the median over the points; less than the given one where the 48-neighbor limit shortens it), computed (share of points with a normal), oriented (share whose side was told, outward or up; the side of the others is arbitrary, flip turns all), groups, without_normal}], warnings; one undo step"),
     CommandSpec::new("pointcloud.select", "Select Cloud Points", crate::checked!("pointcloud.select", select))
         .icon("select")
         .noundo()
         .doc_only()
         .contract(&SELECT_CONTRACT)
         .output(output_schema_for::<PointCloudSelectResult>)
-        .params("either view: [16 numbers] and polygon: [[x,y], …] 3…2000 corners (as pointcloud.trim takes them), or box: [[x,y,z], [x,y,z]] in the design (mm), or clear: true; with none, the selection is only reported. clouds?: [id or name] (default: every shown cloud); op?: replace|add|subtract (default replace); visible_only?: bool (with view: only the points of the front surface, nothing behind it) → selected, clouds: [{cloud, selected}]. The selection is highlighted in the view, is not saved and takes no undo step"),
+        .params("what to pick, one of: view: [16 numbers] with polygon: [[x,y], …] 3…2000 corners (as pointcloud.trim takes them); view with path: [[x,y], …] 1…4000 places of a brush stroke in the same coordinates, radius: pixels and size: [width, height] of the view in pixels; box: [[x,y,z], [x,y,z]] in the design (mm); property with range: [low, high] or values: [whole numbers] (the points whose property has them); shown: true (the points the filters of the clouds that have some keep, so a filter becomes a selection); op: invert (the takeable points not selected, instead of an area); clear: true; with none, the selection is only reported. clouds?: [id or name] (default: every shown cloud); op?: replace|add|subtract|invert (default replace); visible_only?: bool (only the points of the front surface, nothing behind it, seen with `view`, else as the window shows them) → selected, clouds: [{cloud, selected}]. Only points the filters keep are ever selected. The selection is highlighted in the view, is not saved and takes no undo step"),
     CommandSpec::new("pointcloud.apply_selection", "Apply Point Selection", crate::checked!("pointcloud.apply_selection", apply_selection))
         .icon("delete")
         .contract(&APPLY_CONTRACT)
         .output(output_schema_for::<PointCloudApplySelectionResult>)
-        .params("action: erase|keep|split (erase the selected points, erase all the others of the clouds that have some selected, or move them to a new cloud of each; points a filter hides are never erased) → points (how many were selected), new_clouds: [ids], hidden_kept (hidden points that stayed: with erase the selected ones, with keep the unselected ones); one undo step"),
+        .params("action: erase|keep|split (erase the selected points, erase all the others of the clouds that have some selected, or move them to a new cloud of each; points a filter hides are never erased, and a hidden cloud is not touched; refused with nothing changed when a cloud would be left empty) → points (how many were acted on), erased, new_clouds: [ids], hidden_kept (filtered points that stayed: with erase the selected ones, with keep the unselected ones), hidden_moved (selected points a filter hides that split moved along), hidden_clouds: [names] (hidden clouds with a selection, left as they are); one undo step"),
     CommandSpec::new("pointcloud.denoise", "Remove Cloud Noise", crate::checked!("pointcloud.denoise", denoise))
         .icon("delete")
         .contract(&DENOISE_CONTRACT)
-        .output(output_schema_for::<PointCloudTrimResult>)
-        .params("cloud: id or name; neighbors?: 4…64 (default 16); sigma?: 0.5…10 (default 2): erases the points whose mean distance to their nearest neighbors is over the cloud's mean by more than sigma standard deviations → cloud, removed, points"),
+        .output(output_schema_for::<PointCloudDenoiseResult>)
+        .params("cloud: id or name; method?: neighbors|plane (default neighbors). neighbors: neighbors?: 4…64 (default 16); sigma?: 0.5…10 (default 2): the points whose mean distance to their nearest neighbors is over the cloud's mean by more than sigma standard deviations. plane: radius?: mm, max_error?: mm (default: from the measured noise): the points farther than max_error from the surface (plane or curve) their neighbors within radius make, sparing edges and corners; where no surface explains the neighbors the point is left alone. With both methods the points a filter hides stay, and still serve as neighbors. preview?: bool (erase nothing: select what would be erased, in place of this cloud's selection; only points the filters keep); visible_only?: bool and view?: [16 numbers] (with preview: only the front surface) → cloud, removed, points, selected (with preview), spared, unjudged, hidden_kept (points a filter hides), noise, radius, max_error (mm, plane only); one undo step"),
+    CommandSpec::new("pointcloud.components", "Find Cloud Pieces", crate::checked!("pointcloud.components", cloud_components::components))
+        .icon("select")
+        .noundo()
+        .doc_only()
+        .contract(&COMPONENTS_CONTRACT)
+        .output(output_schema_for::<PointCloudComponentsResult>)
+        .params("clouds?: [id or name] (default: every shown cloud); gap?: mm (points within it of one another are one piece; default three point spacings); at most one of seed: {cloud, point_index} or [x,y,z] (select the piece of that point), except_largest: bool (select all but the largest piece of each cloud), smaller_than: number (select the pieces of fewer points), seeds: [{cloud, point_index, op?} or {at: [x,y,z], op?}] (several pieces one after another from one grouping; op default add; a seed that is not a shown point is passed over); op?: replace|add|subtract (default replace, for seed); visible_only?: bool and view?: [16 numbers] (select only the front surface) → gap, suggested_gap, total (pieces), pieces: [{cloud, points, bounds}] (the 200 largest), selected. Only points the filters keep are in pieces. Nothing is deleted; the selection takes no undo step"),
     CommandSpec::new("pointcloud.sample", "Sample Point Cloud", crate::checked!("pointcloud.sample", sample))
         .icon("list")
         .noundo()
@@ -530,6 +544,36 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
 }
 
+/// The clouds `clouds` names, else every shown one, by their places in the design.
+fn targets(s: &Session, p: &Value, cmd: &str) -> Result<Vec<usize>> {
+    match p.get("clouds").filter(|v| !v.is_null()) {
+        None => Ok((0..s.doc.point_clouds.len()).filter(|&i| s.doc.point_clouds.get(i).is_some_and(|c| c.visible)).collect()),
+        Some(v) => {
+            let wanted = v.as_array().ok_or_else(|| bad(cmd, "`clouds` must be a list"))?;
+            wanted.iter().map(|cloud| find(s, &serde_json::json!({ "cloud": cloud }), cmd)).collect()
+        }
+    }
+}
+
+fn view_of(v: &Value, cmd: &str) -> Result<[f64; 16]> {
+    serde_json::from_value::<Vec<f64>>(v.clone())
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .filter(|v: &[f64; 16]| v.iter().all(|x| x.is_finite()))
+        .ok_or_else(|| bad(cmd, "`view` must be 16 finite numbers"))
+}
+
+/// With `visible_only`, the view that says what is in front: `view`, else what the window shows.
+fn front_view(s: &Session, p: &Value, cmd: &str) -> Result<Option<[f64; 16]>> {
+    if !bool_(p, "visible_only").unwrap_or(false) {
+        return Ok(None);
+    }
+    match p.get("view").filter(|v| !v.is_null()) {
+        Some(v) => view_of(v, cmd).map(Some),
+        None => s.cloud_view.map(Some).ok_or_else(|| bad(cmd, "`visible_only` needs `view`: no window shows the design")),
+    }
+}
+
 fn select(s: &mut Session, p: &Value) -> Result<Value> {
     use select_points::{Area, Op};
     let cmd = "pointcloud.select";
@@ -538,105 +582,208 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(select_points::report(&s.cloud_selection, &s.doc.point_clouds));
     }
     let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    let area = match (given("view"), given("polygon"), given("box")) {
-        (None, None, None) => return Ok(select_points::report(&s.cloud_selection, &s.doc.point_clouds)),
-        (None, None, Some(corners)) => {
-            let [a, b] = serde_json::from_value::<[[f64; 3]; 2]>(corners.clone())
-                .ok()
-                .filter(|c| c.iter().flatten().all(|x| x.is_finite()))
-                .ok_or_else(|| bad(cmd, "`box` must be two corners [x, y, z]"))?;
-            Area::Box { low: std::array::from_fn(|k| a[k].min(b[k])), high: std::array::from_fn(|k| a[k].max(b[k])) }
-        }
-        (Some(view), Some(polygon), None) => {
-            let view: [f64; 16] = serde_json::from_value::<Vec<f64>>(view.clone())
-                .ok()
-                .and_then(|v| v.try_into().ok())
-                .filter(|v: &[f64; 16]| v.iter().all(|x| x.is_finite()))
-                .ok_or_else(|| bad(cmd, "`view` must be 16 finite numbers"))?;
-            let outline = serde_json::from_value::<Vec<[f64; 2]>>(polygon.clone())
-                .ok()
-                .filter(|o| (3..=MAX_OUTLINE).contains(&o.len()) && o.iter().flatten().all(|x| x.is_finite()))
-                .ok_or_else(|| bad(cmd, format!("`polygon` must be 3 to {MAX_OUTLINE} corners [x, y]")))?;
-            Area::Outline { view, outline }
-        }
-        _ => return Err(bad(cmd, "give `view` with `polygon`, or `box`")),
-    };
     let op = match str_(p, "op").unwrap_or("replace") {
-        "replace" => Op::Replace,
-        "add" => Op::Add,
-        "subtract" => Op::Subtract,
-        _ => return Err(bad(cmd, "`op` must be replace, add or subtract")),
+        "replace" => Some(Op::Replace),
+        "add" => Some(Op::Add),
+        "subtract" => Some(Op::Subtract),
+        "invert" => None,
+        _ => return Err(bad(cmd, "`op` must be replace, add, subtract or invert")),
     };
-    let shown: Vec<usize> = (0..s.doc.point_clouds.len()).filter(|&i| s.doc.point_clouds.get(i).is_some_and(|c| c.visible)).collect();
-    let targets = match given("clouds") {
-        None => shown.clone(),
-        Some(v) => {
-            let wanted = v.as_array().ok_or_else(|| bad(cmd, "`clouds` must be a list"))?;
-            wanted.iter().map(|cloud| find(s, &serde_json::json!({ "cloud": cloud }), cmd)).collect::<Result<Vec<_>>>()?
+    let property = given("property").map(|v| v.as_str().ok_or_else(|| bad(cmd, "`property` must be a property's name"))).transpose()?;
+    let shown_only = bool_(p, "shown").unwrap_or(false);
+    let areas = [given("polygon"), given("path"), given("box")].iter().filter(|v| v.is_some()).count();
+    let ways = areas + usize::from(property.is_some()) + usize::from(shown_only) + usize::from(op.is_none());
+    if ways == 0 {
+        if given("view").is_some() {
+            return Err(bad(cmd, "give `view` with `polygon` or `path`"));
         }
-    };
+        return Ok(select_points::report(&s.cloud_selection, &s.doc.point_clouds));
+    }
+    if ways > 1 {
+        return Err(bad(cmd, "give one of `polygon`, `path`, `box`, `property`, `shown` and `op: invert`"));
+    }
+    if property.is_none() && (given("range").is_some() || given("values").is_some()) {
+        return Err(bad(cmd, "`range` and `values` need `property`"));
+    }
+    let targets = targets(s, p, cmd)?;
     let doc = s.doc.clone();
     let pick = |ids: &[usize]| ids.iter().filter_map(|&i| doc.point_clouds.get(i)).collect::<Vec<_>>();
-    let occluders = pick(&shown);
-    let visible_only = bool_(p, "visible_only").unwrap_or(false);
-    select_points::pick(&mut s.cloud_selection, &pick(&targets), &area, op, visible_only.then_some(&occluders[..]));
+    let occluders: Vec<&PointCloud> = doc.point_clouds.iter().filter(|c| c.visible).collect();
+    let clouds = pick(&targets);
+
+    if areas == 1 {
+        let op = op.unwrap_or(Op::Replace);
+        let area = match (given("polygon"), given("path"), given("box")) {
+            (_, _, Some(corners)) => {
+                if given("view").is_some() {
+                    return Err(bad(cmd, "give `view` with `polygon` or `path`, or `box`"));
+                }
+                let [a, b] = serde_json::from_value::<[[f64; 3]; 2]>(corners.clone())
+                    .ok()
+                    .filter(|c| c.iter().flatten().all(|x| x.is_finite()))
+                    .ok_or_else(|| bad(cmd, "`box` must be two corners [x, y, z]"))?;
+                Area::Box { low: std::array::from_fn(|k| a[k].min(b[k])), high: std::array::from_fn(|k| a[k].max(b[k])) }
+            }
+            (polygon, path, None) => {
+                let view = view_of(given("view").ok_or_else(|| bad(cmd, "give `view` with `polygon` or `path`"))?, cmd)?;
+                match (polygon, path) {
+                    (Some(polygon), _) => {
+                        let outline = serde_json::from_value::<Vec<[f64; 2]>>(polygon.clone())
+                            .ok()
+                            .filter(|o| (3..=MAX_OUTLINE).contains(&o.len()) && o.iter().flatten().all(|x| x.is_finite()))
+                            .ok_or_else(|| bad(cmd, format!("`polygon` must be 3 to {MAX_OUTLINE} corners [x, y]")))?;
+                        Area::Outline { view, outline }
+                    }
+                    _ => {
+                        let size = given("size")
+                            .and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok())
+                            .filter(|s| s.iter().all(|x| (1.0..=100_000.0).contains(x)))
+                            .ok_or_else(|| bad(cmd, "`path` needs `size`: the view's [width, height] in pixels"))?;
+                        let radius = given("radius")
+                            .and_then(Value::as_f64)
+                            .filter(|r| (0.5..=500.0).contains(r))
+                            .ok_or_else(|| bad(cmd, "`radius` must be from 0.5 to 500 pixels"))? as f32;
+                        let path: Vec<[f32; 2]> = path
+                            .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok())
+                            .filter(|o| (1..=MAX_PATH).contains(&o.len()) && o.iter().flatten().all(|x| x.is_finite() && x.abs() <= 100.0))
+                            .ok_or_else(|| bad(cmd, format!("`path` must be 1 to {MAX_PATH} places [x, y]")))?
+                            .into_iter()
+                            .map(|[x, y]| [(x as f32 + 1.0) * 0.5 * size[0], (1.0 - y as f32) * 0.5 * size[1]])
+                            .collect();
+                        Area::Stroke { view, path, radius, size }
+                    }
+                }
+            }
+        };
+        let front = bool_(p, "visible_only").unwrap_or(false);
+        select_points::pick(&mut s.cloud_selection, &clouds, &area, op, front.then_some(&occluders[..]));
+        return Ok(select_points::report(&s.cloud_selection, &doc.point_clouds));
+    }
+
+    let front = front_view(s, p, cmd)?.map(|view| select_points::front_masks(&view, &occluders));
+    let Some(op) = op else {
+        let whole = given("clouds").is_none();
+        select_points::invert(&mut s.cloud_selection, &clouds, front.as_ref(), whole);
+        return Ok(select_points::report(&s.cloud_selection, &doc.point_clouds));
+    };
+    let within: Vec<(&PointCloud, Vec<bool>)> = if let Some(property) = property {
+        let keep = match (given("range"), given("values")) {
+            (Some(range), None) => solidcraft_doc::point_cloud::Keep::Range {
+                range: serde_json::from_value::<[f64; 2]>(range.clone())
+                    .ok()
+                    .filter(|r| r.iter().all(|x| x.is_finite()) && r[0] <= r[1])
+                    .ok_or_else(|| bad(cmd, "`range` must be [low, high], lowest first"))?,
+            },
+            (None, Some(values)) => solidcraft_doc::point_cloud::Keep::Values {
+                values: serde_json::from_value::<Vec<i32>>(values.clone())
+                    .ok()
+                    .filter(|v| !v.is_empty() && v.len() <= MAX_PATH)
+                    .ok_or_else(|| bad(cmd, "`values` must be a list of whole numbers"))?,
+            },
+            _ => return Err(bad(cmd, "`property` needs one of `range` and `values`")),
+        };
+        let within: Vec<_> = clouds.iter().filter_map(|c| select_points::matching(c, property, &keep, front.as_ref()).map(|m| (*c, m))).collect();
+        if within.is_empty() {
+            return Err(bad(cmd, format!("no cloud has the property `{property}`")));
+        }
+        within
+    } else {
+        let within: Vec<_> = clouds.iter().filter(|c| !c.filters.is_empty()).map(|c| (*c, select_points::takeable(c, front.as_ref()))).collect();
+        if within.is_empty() {
+            return Err(bad(cmd, "no cloud has a filter: set one on a property first"));
+        }
+        within
+    };
+    select_points::combine(&mut s.cloud_selection, within, op);
     Ok(select_points::report(&s.cloud_selection, &doc.point_clouds))
+}
+
+/// Which points of `c` stay when `action` acts on the `marked` ones, and how many a filter hides
+/// among those it left alone (erase, keep) or took along (split).
+fn staying(c: &PointCloud, marked: &[bool], action: &str) -> (Vec<bool>, usize) {
+    let filter = c.point_filter();
+    let mut hidden = 0;
+    let keep = (0..c.len())
+        .map(|k| {
+            let selected = marked.get(k).copied().unwrap_or(false);
+            let filtered = c.world_point(k).is_some_and(|w| !filter.keeps(k, w));
+            match action {
+                // What a filter hides is never erased, selected or not.
+                "erase" => {
+                    hidden += usize::from(selected && filtered);
+                    !selected || filtered
+                }
+                // What a filter hides could not be picked, and hiding is not deleting.
+                "keep" => {
+                    hidden += usize::from(!selected && filtered);
+                    selected || filtered
+                }
+                // What was selected goes along even where a filter hides it since.
+                _ => {
+                    hidden += usize::from(selected && filtered);
+                    !selected
+                }
+            }
+        })
+        .collect();
+    (keep, hidden)
 }
 
 fn apply_selection(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "pointcloud.apply_selection";
     let action =
         str_(p, "action").filter(|a| matches!(*a, "erase" | "keep" | "split")).ok_or_else(|| bad(cmd, "`action` must be erase, keep or split"))?;
-    let picked: Vec<(ObjectId, Vec<bool>, usize)> =
-        s.doc.point_clouds.iter().filter_map(|c| s.cloud_selection.of(c)).map(|p| (p.cloud, p.marked.clone(), p.count)).collect();
+    let picked: Vec<(ObjectId, Vec<bool>, usize, bool, String)> = s
+        .doc
+        .point_clouds
+        .iter()
+        .filter_map(|c| s.cloud_selection.of(c).map(|p| (c.id, p.marked.clone(), p.count, c.visible, c.name.clone())))
+        .collect();
     if picked.is_empty() {
         return Err(bad(cmd, "select points first"));
     }
-    let points: usize = picked.iter().map(|p| p.2).sum();
-    let mut new_clouds = Vec::new();
-    let mut hidden_kept = 0;
-    for (id, marked, _) in picked {
+    // A hidden cloud is left as it is, its selection with it.
+    let hidden_clouds: Vec<String> = picked.iter().filter(|p| !p.3).map(|p| p.4.clone()).collect();
+    let picked: Vec<_> = picked.into_iter().filter(|p| p.3).collect();
+    // Every cloud is looked at before any is changed, so that a refusal changes nothing.
+    let mut plan = Vec::new();
+    for (id, marked, count, _, name) in &picked {
         let i = find(s, &serde_json::json!({ "cloud": id }), cmd)?;
         let c = loose(s, i, cmd)?;
-        let others: Vec<bool> = marked.iter().map(|m| !m).collect();
-        match action {
-            "erase" => {
-                // What a filter hides is never erased, selected or not.
-                let filter = c.point_filter();
-                let keep: Vec<bool> = (0..c.len())
-                    .map(|k| {
-                        let selected = marked.get(k).copied().unwrap_or(false);
-                        let hidden = selected && c.world_point(k).is_some_and(|w| !filter.keeps(k, w));
-                        hidden_kept += usize::from(hidden);
-                        !selected || hidden
-                    })
-                    .collect();
-                drop(filter);
-                keep_points(s, i, c, &keep, cmd)?;
-            }
-            "keep" => {
-                // What a filter hides could not be picked, and hiding is not deleting.
-                let filter = c.point_filter();
-                let keep: Vec<bool> = (0..c.len())
-                    .map(|k| {
-                        let selected = marked.get(k).copied().unwrap_or(false);
-                        let hidden = !selected && c.world_point(k).is_some_and(|w| !filter.keeps(k, w));
-                        hidden_kept += usize::from(hidden);
-                        selected || hidden
-                    })
-                    .collect();
-                drop(filter);
-                keep_points(s, i, c, &keep, cmd)?;
-            }
-            _ => {
-                let name = format!("{} part", c.name.chars().take(60).collect::<String>());
-                let made = split(s, i, c, &others, &name, cmd)?;
-                new_clouds.extend(made.get("new_cloud").cloned());
-            }
+        let (keep, hidden) = staying(&c, marked, action);
+        if keep.iter().all(|k| !k) {
+            let name: String = name.chars().take(60).collect();
+            return Err(bad(
+                cmd,
+                format!("every point of the cloud `{name}` is selected, which would leave it empty, so nothing was changed. Delete that cloud, or hide it (V) to leave it as it is"),
+            ));
+        }
+        plan.push((i, c, keep, hidden, *count));
+    }
+    let points: usize = plan.iter().map(|p| p.4).sum();
+    let mut new_clouds = Vec::new();
+    let mut hidden_kept = 0;
+    let mut hidden_moved = 0;
+    let before: usize = s.doc.point_clouds.iter().map(PointCloud::len).sum();
+    for (i, c, keep, hidden, _) in plan {
+        if action == "split" {
+            hidden_moved += hidden;
+            let name = format!("{} part", c.name.chars().take(60).collect::<String>());
+            let made = split(s, i, c, &keep, &name, cmd)?;
+            new_clouds.extend(made.get("new_cloud").cloned());
+        } else {
+            hidden_kept += hidden;
+            keep_points(s, i, c, &keep, cmd)?;
         }
     }
-    s.cloud_selection.clear();
-    Ok(serde_json::json!({"points": points, "new_clouds": new_clouds, "hidden_kept": hidden_kept}))
+    for (id, ..) in &picked {
+        s.cloud_selection.remove(*id);
+    }
+    let erased = before.saturating_sub(s.doc.point_clouds.iter().map(PointCloud::len).sum());
+    Ok(serde_json::json!({
+        "points": points, "erased": erased, "new_clouds": new_clouds,
+        "hidden_kept": hidden_kept, "hidden_moved": hidden_moved, "hidden_clouds": hidden_clouds,
+    }))
 }
 
 fn denoise(s: &mut Session, p: &Value) -> Result<Value> {
@@ -650,13 +797,82 @@ fn denoise(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => 2.0,
         Some(v) => v.as_f64().filter(|n| (0.5..=10.0).contains(n)).ok_or_else(|| bad(cmd, "`sigma` must be from 0.5 to 10"))?,
     };
-    let c = loose(s, i, cmd)?;
-    let points: Vec<[f32; 3]> = c.points.iter().collect();
-    let keep = usize::try_from(neighbors)
-        .ok()
-        .and_then(|n| trim_points::steady(&points, n, sigma))
-        .ok_or_else(|| bad(cmd, "too few points to tell noise from the scan"))?;
-    keep_points(s, i, c, &keep, cmd)
+    let length = |key: &str| match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        // Zero asks for the suggested value, as a form's field left alone.
+        Some(v) => v.as_f64().filter(|n| (0.0..=1e6).contains(n)).map(|n| (n > 0.0).then_some(n)).ok_or_else(|| bad(cmd, format!("`{key}` must be a length in mm"))),
+    };
+    let (radius, max_error) = (length("radius")?, length("max_error")?);
+    let preview = bool_(p, "preview").unwrap_or(false);
+    let plane = match str_(p, "method").unwrap_or("neighbors") {
+        "neighbors" => false,
+        "plane" => true,
+        _ => return Err(bad(cmd, "`method` must be neighbors or plane")),
+    };
+    let front = front_view(s, p, cmd)?;
+    // A preview takes nothing out, so any cloud may have one.
+    let c = if preview { s.doc.point_clouds.get(i).cloned().ok_or_else(|| bad(cmd, "point cloud"))? } else { loose(s, i, cmd)? };
+    let mut result = PointCloudDenoiseResult {
+        cloud: c.id,
+        removed: 0,
+        points: c.len(),
+        selected: 0,
+        spared: 0,
+        unjudged: 0,
+        hidden_kept: 0,
+        noise: None,
+        radius: None,
+        max_error: None,
+        param_warnings: Vec::new(),
+    };
+    // What a filter hides serves as a neighbour, and is never taken for noise.
+    let hidden: Vec<bool> = {
+        let filter = c.point_filter();
+        (0..c.len()).map(|k| c.world_point(k).is_some_and(|w| !filter.keeps(k, w))).collect()
+    };
+    result.hidden_kept = hidden.iter().filter(|h| **h).count();
+    let noise: Vec<bool> = if plane {
+        let (index, points, shown) = cloud_denoise::placed(&c);
+        let measured = cloud_denoise::measure(&points).ok_or_else(|| bad(cmd, "too few points to tell noise from the scan"))?;
+        let radius = radius.unwrap_or_else(|| measured.radius());
+        let max_error = max_error.unwrap_or_else(|| measured.max_error());
+        let judged = cloud_denoise::judge(&points, &shown, radius, max_error, measured.spacing)?;
+        (result.noise, result.radius, result.max_error) = (Some(measured.noise), Some(radius), Some(max_error));
+        (result.spared, result.unjudged) = (judged.spared, judged.unjudged);
+        let mut noise = vec![false; c.len()];
+        for (&k, out) in index.iter().zip(judged.noise) {
+            if let Some(n) = noise.get_mut(k) {
+                *n = out;
+            }
+        }
+        noise
+    } else {
+        let points: Vec<[f32; 3]> = c.points.iter().collect();
+        let keep = usize::try_from(neighbors)
+            .ok()
+            .and_then(|n| trim_points::steady(&points, n, sigma))
+            .ok_or_else(|| bad(cmd, "too few points to tell noise from the scan"))?;
+        keep.into_iter().zip(&hidden).map(|(k, hidden)| !k && !hidden).collect()
+    };
+    if solidcraft_doc::progress::cancelled() {
+        return Err(EngineError::Other(format!("{cmd}: canceled, nothing was changed")));
+    }
+    if preview {
+        let shown: Vec<&PointCloud> = s.doc.point_clouds.iter().filter(|c| c.visible).collect();
+        let front = front.map(|view| select_points::front_masks(&view, &shown));
+        let mut marked = select_points::takeable(&c, front.as_ref());
+        for (m, out) in marked.iter_mut().zip(noise) {
+            *m = *m && out;
+        }
+        result.selected = marked.iter().filter(|m| **m).count();
+        s.cloud_selection.set(&c, marked);
+    } else {
+        let keep: Vec<bool> = noise.iter().map(|n| !n).collect();
+        let kept = keep_points(s, i, c, &keep, cmd)?;
+        result.removed = kept["removed"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+        result.points = kept["points"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+    }
+    serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
 }
 
 fn sample(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1002,6 +1218,10 @@ fn list(s: &mut Session, _: &Value) -> Result<Value> {
 #[cfg(test)]
 #[path = "point_cloud_stage9_tests.rs"]
 mod stage9_tests;
+
+#[cfg(test)]
+#[path = "point_cloud_tools_tests.rs"]
+mod tools_tests;
 
 #[cfg(test)]
 mod tests {

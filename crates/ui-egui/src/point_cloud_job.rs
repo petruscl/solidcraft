@@ -3,8 +3,9 @@
 //! canceled export leaves no half-written file.
 //!
 //! Showing another design leaves the work running. An export runs on its own copy and is told of
-//! wherever it ends. A merge waits and is applied once its design is shown again, unless that
-//! design was closed.
+//! wherever it ends. A merge that is ready waits apart, without holding other work back, and is
+//! applied once its design is shown again, unless that design was closed. One that failed says so
+//! at once.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -33,7 +34,7 @@ pub(crate) struct Job {
     title: String,
     progress: Arc<Progress>,
     rx: Receiver<Reply>,
-    /// The worker's reply, kept while its design is not the one shown.
+    /// The worker's reply, once its design is not the one shown.
     ready: Option<Reply>,
     done: Done,
 }
@@ -121,8 +122,30 @@ fn finish(app: &mut SolveApp, mut job: Job, reply: Reply) {
     }
 }
 
+/// Whether a merge or an export is under way, or a merge waits for its design.
+pub(crate) fn pending(app: &SolveApp) -> bool {
+    app.tree.cloud_job.is_some() || !app.tree.cloud_ready.is_empty()
+}
+
+/// Applies the merges that waited for the design now shown, and drops those whose design closed.
+fn deliver(app: &mut SolveApp, ctx: &egui::Context) {
+    for mut job in std::mem::take(&mut app.tree.cloud_ready) {
+        if job.session == app.session.uid {
+            if let Some(reply) = job.ready.take() {
+                finish(app, job, reply);
+                ctx.request_repaint();
+            }
+        } else if crate::documents::render_owner(app, job.session).is_none() {
+            app.set_status(tr!(app, "ui.point_cloud_job.merge_closed").to_string(), false);
+        } else {
+            app.tree.cloud_ready.push(job);
+        }
+    }
+}
+
 /// Takes the worker's reply once it is there, and draws the progress card until then.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    deliver(app, ctx);
     let Some(mut job) = app.tree.cloud_job.take() else { return };
     let here = job.session == app.session.uid;
     let merge = job.id == "pointcloud.merge";
@@ -131,30 +154,29 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         app.set_status(tr!(app, "ui.point_cloud_job.merge_closed").to_string(), false);
         return;
     }
-    let waited = job.ready.is_some();
-    if !waited {
-        match job.rx.try_recv() {
-            Ok(reply) => job.ready = Some(reply),
-            Err(TryRecvError::Disconnected) => {
-                app.set_status(tr!(app, "ui.point_cloud_job.failed").to_string(), true);
-                return;
+    match job.rx.try_recv() {
+        Ok(reply) => {
+            // A change can only be applied to the design it was worked out for.
+            if here || matches!(reply, Reply::Answered(_)) || job.progress.is_cancelled() {
+                finish(app, job, reply);
+            } else if let Reply::Changed(prepared) = &reply
+                && let Err(error) = prepared.as_ref()
+            {
+                let said = tr!(app, "ui.point_cloud_job.merge_failed", error = error.as_str()).to_string();
+                app.set_status(said, true);
+            } else {
+                app.set_status(tr!(app, "ui.point_cloud_job.merge_waiting").to_string(), false);
+                job.ready = Some(reply);
+                app.tree.cloud_ready.push(job);
             }
-            Err(TryRecvError::Empty) => {}
-        }
-    }
-    if let Some(reply) = job.ready.take() {
-        // A change can only be applied to the design it was worked out for.
-        if here || matches!(reply, Reply::Answered(_)) || job.progress.is_cancelled() {
-            finish(app, job, reply);
             ctx.request_repaint();
             return;
         }
-        if !waited {
-            app.set_status(tr!(app, "ui.point_cloud_job.merge_waiting").to_string(), false);
+        Err(TryRecvError::Disconnected) => {
+            app.set_status(tr!(app, "ui.point_cloud_job.failed").to_string(), true);
+            return;
         }
-        job.ready = Some(reply);
-        app.tree.cloud_job = Some(job);
-        return;
+        Err(TryRecvError::Empty) => {}
     }
     let canceled = job.progress.is_cancelled();
     let item = job.progress.item();

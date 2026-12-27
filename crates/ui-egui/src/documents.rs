@@ -318,6 +318,10 @@ pub struct Documents {
     /// Tab ID already confirmed for closing while its assistant was busy, so a dirty tab
     /// transitions to the save prompt without re-prompting.
     busy_close_confirmed: Option<u64>,
+    /// The person answered that question with quitting: asked once.
+    work_given_up: bool,
+    /// Quitting is asking whether to give up a merge or an export still under way.
+    pub(crate) quit_over_work: bool,
     /// File > Revert to Saved is asking whether to drop the active design's unsaved changes.
     pub reverting: bool,
     /// Quitting: the tabs answered so far with Don't Save (`None`: not quitting).
@@ -534,7 +538,7 @@ impl Documents {
 
     /// Whether a close, busy-assistant close, quit, batch-close, or grouped-save prompt is active.
     pub(crate) fn save_prompt_busy(&self) -> bool {
-        self.closing.is_some() || self.closing_busy.is_some() || self.quitting.is_some() || self.batch.is_some() || self.group.is_some()
+        self.quit_over_work || self.closing.is_some() || self.closing_busy.is_some() || self.quitting.is_some() || self.batch.is_some() || self.group.is_some()
     }
 
     pub(crate) fn background_mut(&mut self) -> impl Iterator<Item = &mut DocSlot> {
@@ -3894,6 +3898,12 @@ pub fn request_quit(app: &mut SolveApp) {
         return;
     }
     if app.docs.quitting.is_none() {
+        // A merge or an export under way, or a merge still to be applied, is lost by quitting.
+        if crate::point_cloud_job::pending(app) && !std::mem::take(&mut app.docs.work_given_up) {
+            app.docs.quit_over_work = true;
+            return;
+        }
+        app.docs.quit_over_work = false;
         // Quit replaces a pending tab-close group with this window's complete set. The
         // legacy preference keeps an existing individual question before moving on.
         if app.docs.group.take().is_some() || !app.preferences.save_prompt_one_at_a_time {
@@ -5125,6 +5135,43 @@ fn revert_prompt(app: &mut SolveApp, ctx: &egui::Context) {
     }
 }
 
+/// Answers the question about quitting over a merge or an export: `quit` gives the work up.
+pub(crate) fn answer_work_prompt(app: &mut SolveApp, quit: bool) {
+    app.docs.quit_over_work = false;
+    if quit {
+        app.docs.work_given_up = true;
+        request_quit(app);
+    }
+}
+
+/// Asked before quitting while point clouds are being merged or exported.
+fn work_prompt(app: &mut SolveApp, ctx: &egui::Context) -> bool {
+    if !app.docs.quit_over_work {
+        return false;
+    }
+    let body = tr!("document.quit_work_detail");
+    let (closed, action) = ui_kit::Confirm::new(egui::Id::unique("sc_quit_work_prompt"), "status_warning", tr!("document.quit_work_title"))
+        .tone(ui_kit::Tone::Warning)
+        .actions(tr!("document.quit_work_quit"), tr!("document.quit_work_stay"), None)
+        .selected(ui_kit::Action::Cancel)
+        .show(ctx, true, |ui| {
+            ui_kit::text(ui, &body, ui_kit::Text::Report("quit_work", false));
+        });
+    let escape = ctx.input(|x| x.key_pressed(egui::Key::Escape));
+    if escape {
+        app.esc_handled = true;
+    }
+    if escape || closed || matches!(action, ui_kit::Action::Cancel) {
+        answer_work_prompt(app, false);
+    } else if matches!(action, ui_kit::Action::Ok) {
+        answer_work_prompt(app, true);
+        if app.quit_requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+    true
+}
+
 /// Confirmation modal shown before closing a tab whose assistant has an active task.
 fn busy_close_prompt(app: &mut SolveApp, ctx: &egui::Context) -> bool {
     let Some(i) = app.docs.closing_busy else {
@@ -5169,7 +5216,7 @@ fn busy_close_prompt(app: &mut SolveApp, ctx: &egui::Context) -> bool {
 pub fn prompt(app: &mut SolveApp, ctx: &egui::Context) {
     let _language = solidcraft_ui_text::scope(&app.preferences.language);
     revert_prompt(app, ctx);
-    if busy_close_prompt(app, ctx) {
+    if work_prompt(app, ctx) || busy_close_prompt(app, ctx) {
         return;
     }
     quit_step(app);

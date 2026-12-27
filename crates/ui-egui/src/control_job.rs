@@ -345,9 +345,9 @@ pub(crate) fn computes_ahead(command: &str, params: &Value) -> bool {
         return true;
     }
     let area = id.split('.').next().unwrap_or_default();
-    // Of the point clouds only the two that take long: the others read or set the session's point
-    // selection, which a copy does not have.
-    (AHEAD_AREAS.contains(&area) || matches!(id, "pointcloud.merge" | "pointcloud.normals"))
+    // Of the point clouds only those that can take long. A copy starts with the session's point
+    // selection, and what it picks is taken back with its changes.
+    (AHEAD_AREAS.contains(&area) || matches!(id, "pointcloud.merge" | "pointcloud.normals" | "pointcloud.denoise" | "pointcloud.components"))
         && !["export", "import", "save", "library"].iter().any(|w| id.contains(w))
         && (!names_a_file(params) || only_reads_a_design(id, params))
 }

@@ -426,3 +426,26 @@ fn escape_takes_picks_back_with_pick_points_off_too() {
     assert_over(&h);
     assert_eq!(x_of_first(&h), 0.0);
 }
+
+/// A run that ends the picking is not left awaited by the mode, nor one that nothing will answer:
+/// Esc would wait for it for ever.
+#[test]
+fn an_answered_or_lost_run_of_the_mode_is_awaited_no_longer() {
+    // The reply of the picking's own run says it is done.
+    let mut h = picking(2);
+    crate::plugin_cloud_pick::hold(&mut h.app);
+    crate::plugin_cloud_pick::finished(&mut h.app, u64::MAX, &json!({"ok": true, "result": {"result": {"done": true}}}));
+    assert!(h.app.plugin_menu.cloud_pick.is_none() && h.app.plugin_menu.mode.is_some());
+    assert_eq!(crate::plugin_mode::picks(&h.app).1, Vec::<u64>::new());
+
+    // The run asked for by Esc is dropped without a reply.
+    let mut h = picking(2);
+    open_entry(&mut h.app, 0, 1);
+    h.settle();
+    h.frame_with(vec![escape_key(true)]);
+    assert_eq!(crate::plugin_mode::picks(&h.app).1.len(), 1);
+    h.app.control_held.clear();
+    h.frame_with(vec![escape_key(false)]);
+    h.frames(3);
+    assert_eq!(crate::plugin_mode::picks(&h.app).1, Vec::<u64>::new());
+}

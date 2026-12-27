@@ -379,6 +379,7 @@ pub(crate) mod pick_index;
 pub(crate) mod place_gizmo;
 mod plane_resize;
 mod plugin_cloud_pick;
+mod plugin_cloud_tools;
 mod plugin_events;
 mod plugin_images;
 pub mod plugin_install;
