@@ -125,10 +125,7 @@ pub(crate) fn open(app: &mut SolveApp, kind: &str) {
 
 /// Whether the view shows the distances of a fit, which the selection highlight would cover.
 pub(crate) fn shows_distances(app: &SolveApp) -> bool {
-    app.tree
-        .cloud_fit
-        .as_ref()
-        .is_some_and(|p| p.session == app.session.uid && p.colored.as_ref().is_some_and(|colored| *colored == key(app, p)))
+    app.tree.cloud_fit.as_ref().is_some_and(|p| p.session == app.session.uid && p.colored.as_ref().is_some_and(|colored| *colored == key(app, p)))
         && solidcraft_engine::view::shown_point_clouds(&app.session)
             .any(|c| c.deviation_colors().is_some() && c.complex.deviation.as_deref().is_some_and(|d| d.key == "fit"))
 }

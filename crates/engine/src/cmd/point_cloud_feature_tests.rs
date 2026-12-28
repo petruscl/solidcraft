@@ -518,7 +518,11 @@ fn the_normal_of_a_thin_wall_is_the_surer_of_the_two_and_its_standard_error_is_t
             let r = fit(&mut session(&format!("wall-{k}-{seed}"), &thin_wall(seed, height)), json!({"kind": "circle"}));
             let tilt = between(vec(&r["circle"]["normal"]), [0.0, 0.0, 1.0]);
             let told = r["circle"]["normal_std_error_deg"].as_f64().unwrap();
-            println!("WALL | h {height} seed {seed} | tilt {tilt:.4} deg (limit {:.4}) | told {told:.4} expected {expected:.4} | {}", 3.0 * expected, r["circle"]["plane_source"]);
+            println!(
+                "WALL | h {height} seed {seed} | tilt {tilt:.4} deg (limit {:.4}) | told {told:.4} expected {expected:.4} | {}",
+                3.0 * expected,
+                r["circle"]["plane_source"]
+            );
             // Three standard errors for one fit, and one and a half for the eight together.
             assert!(tilt <= 3.0 * expected, "h {height} seed {seed}: {tilt} against {expected}: {r}");
             assert!((0.7 * expected..=1.4 * expected).contains(&told), "h {height} seed {seed}: told {told} against {expected}");
@@ -689,7 +693,8 @@ fn the_axis_circle_and_center_made_lie_where_the_fit_is_also_in_a_moved_componen
                 ("sketch", None) => {
                     let sketch = state.sketch(id).unwrap();
                     let o = sketch.plane.origin;
-                    let normal = cross([sketch.plane.x.x, sketch.plane.x.y, sketch.plane.x.z], [sketch.plane.y.x, sketch.plane.y.y, sketch.plane.y.z]);
+                    let normal =
+                        cross([sketch.plane.x.x, sketch.plane.x.y, sketch.plane.x.z], [sketch.plane.y.x, sketch.plane.y.y, sketch.plane.y.z]);
                     assert!(len(sub([o.x, o.y, o.z], center)) < 1e-5, "{what}: {o:?}");
                     assert!(between(normal, AXIS) < 1e-4, "{what}");
                     let circle = sketch.sketch.curves.iter().find_map(|c| match c.kind {
@@ -772,7 +777,11 @@ fn the_normal_of_part_of_a_wall_among_strays_comes_from_its_cylinder() {
                 let r = fit(&mut session(&format!("arc-{arc}-{height}-{seed}"), &points), json!({"kind": "circle"}));
                 let tilt = between(vec(&r["circle"]["normal"]), [0.0, 0.0, 1.0]);
                 let told = r["circle"]["normal_std_error_deg"].as_f64().unwrap();
-                println!("ARC | arc {arc} h {height} seed {seed} | tilt {tilt:.4} deg (limit {:.4}) | told {told:.4} expected {expected:.4} | {}", 3.0 * expected, r["circle"]["plane_source"]);
+                println!(
+                    "ARC | arc {arc} h {height} seed {seed} | tilt {tilt:.4} deg (limit {:.4}) | told {told:.4} expected {expected:.4} | {}",
+                    3.0 * expected,
+                    r["circle"]["plane_source"]
+                );
                 assert_eq!(r["circle"]["plane_source"], "cylinder", "arc {arc} h {height} seed {seed}: {r}");
                 assert!(tilt <= 3.0 * expected, "arc {arc} h {height} seed {seed}: {tilt} against {expected}: {r}");
                 assert!((0.7 * expected..=1.4 * expected).contains(&told), "arc {arc} h {height} seed {seed}: told {told} against {expected}");

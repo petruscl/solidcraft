@@ -3,19 +3,18 @@
 //! well the points determine the shape, colors them by their distance to it and makes it with the
 //! design's own construction and sketch commands.
 
+use cad_geom::shape_fit::{self as math, Free, Outliers, P, Shape, basis, unit};
+use cad_geom::vector::{add, cross, dot, length as norm, scaled as scale, sub};
+use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_doc::PlaneRef;
 use solidcraft_doc::point_cloud::{
     ColorBy, Column, DEVIATION, DEVIATION_COLORS, DEVIATION_STATE, Deviation, Floats, On, PointCloud, deviation_names,
 };
-use cad_geom::shape_fit::{self as math, Free, Outliers, P, Shape, basis, unit};
-use cad_geom::vector::{add, cross, dot, length as norm, scaled as scale, sub};
-use cad_values::Vec3;
 
 use crate::schema::point_cloud::{
-    CloudFitAxis, CloudFitCircleResult, CloudFitCreate, CloudFitCreated, CloudFitCylinderResult, CloudFitElement, CloudFitKind,
-    CloudFitOutliers, CloudFitPlane, CloudFitPlaneResult, CloudFitSampling, CloudFitSide, PointCloudFitFeatureParams,
-    PointCloudFitFeatureResult,
+    CloudFitAxis, CloudFitCircleResult, CloudFitCreate, CloudFitCreated, CloudFitCylinderResult, CloudFitElement, CloudFitKind, CloudFitOutliers,
+    CloudFitPlane, CloudFitPlaneResult, CloudFitSampling, CloudFitSide, PointCloudFitFeatureParams, PointCloudFitFeatureResult,
 };
 use crate::{EngineError, Result, Session};
 
@@ -182,9 +181,7 @@ fn chosen(points: &[P], used: &[bool]) -> Vec<P> {
 }
 
 fn too_few<T>(kind: &str, fewest: usize, have: usize) -> Result<T> {
-    refuse(format!(
-        "a {kind} needs at least {fewest} points and {have} are left: select more of the surface, or loosen `outliers`"
-    ))
+    refuse(format!("a {kind} needs at least {fewest} points and {have} are left: select more of the surface, or loosen `outliers`"))
 }
 
 /// Said when a direction that is not fixed has no face near it.
@@ -231,8 +228,7 @@ fn fit_plane(points: &[P], drop: Outliers, axis: Option<(P, bool)>, floor: f64) 
         },
     };
     let among = face.as_ref().map(|face| chosen(points, face));
-    let Some((shape, used)) = math::trimmed(start, among.as_deref().unwrap_or(points), drop, free, floor, FEWEST_PLANE, &stopped)
-    else {
+    let Some((shape, used)) = math::trimmed(start, among.as_deref().unwrap_or(points), drop, free, floor, FEWEST_PLANE, &stopped) else {
         return too_few("plane", FEWEST_PLANE, 0);
     };
     let used = match face {
@@ -525,7 +521,13 @@ fn side(out: &mut PointCloudFitFeatureResult, asked: Option<CloudFitSide>, found
         }
     }
     let mean = if n > 0 { sum / n as f64 } else { 0.0 };
-    let told = if mean > 0.5 { Some("pin") } else if mean < -0.5 { Some("hole") } else { None };
+    let told = if mean > 0.5 {
+        Some("pin")
+    } else if mean < -0.5 {
+        Some("hole")
+    } else {
+        None
+    };
     let asked = match asked {
         Some(CloudFitSide::Hole) => Some("hole"),
         Some(CloudFitSide::Pin) => Some("pin"),
@@ -545,8 +547,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
     let drop = outliers(params.outliers.as_ref())?;
     let axis = direction(params.axis.as_ref())?;
     let kind = params.kind;
-    if kind != CloudFitKind::Circle
-        && (params.plane.is_some() || params.sampling.is_some() || params.offset.is_some() || params.thickness.is_some())
+    if kind != CloudFitKind::Circle && (params.plane.is_some() || params.sampling.is_some() || params.offset.is_some() || params.thickness.is_some())
     {
         return refuse("`plane`, `sampling`, `offset` and `thickness` are for a circle");
     }
@@ -707,13 +708,8 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
             let height = match origin {
                 Some(o) => dot(sub(o, middle), n),
                 None => {
-                    let heights: Vec<f64> = found
-                        .fitted
-                        .iter()
-                        .zip(&found.used)
-                        .filter(|(_, u)| **u)
-                        .filter_map(|(&i, _)| q.get(i).map(|p| dot(*p, n)))
-                        .collect();
+                    let heights: Vec<f64> =
+                        found.fitted.iter().zip(&found.used).filter(|(_, u)| **u).filter_map(|(&i, _)| q.get(i).map(|p| dot(*p, n))).collect();
                     heights.iter().sum::<f64>() / heights.len().max(1) as f64
                 }
             };
@@ -734,10 +730,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
     report(&mut out, &found, &given)?;
     let share = out.points_discarded as f64 / found.measured.len().max(1) as f64;
     if share > DISCARD_WARNED && !matches!(drop, Outliers::Ratio(_)) {
-        out.warnings.push(format!(
-            "{:.0} percent of the points were left out as outliers: check that only the feature is selected",
-            share * 100.0
-        ));
+        out.warnings.push(format!("{:.0} percent of the points were left out as outliers: check that only the feature is selected", share * 100.0));
     }
 
     match found.shape {
@@ -749,18 +742,15 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
                 .zip(&found.used)
                 .filter(|(_, u)| **u)
                 .fold([0.0; 3], |m, (&i, _)| add(m, given.normals.get(i).copied().unwrap_or_default()));
-            let n = if norm(mean) > 0.5 * out.points_used as f64 {
-                if dot(mean, n) < 0.0 { scale(n, -1.0) } else { n }
-            } else {
-                math::oriented(n)
-            };
+            let n = if norm(mean) > 0.5 * out.points_used as f64 { if dot(mean, n) < 0.0 { scale(n, -1.0) } else { n } } else { math::oriented(n) };
             let inside = chosen(&found.measured, &found.used);
             let (_, axes) = math::principal(&inside, c);
             let x = unit(sub(axes[2], scale(n, dot(axes[2], n)))).unwrap_or_else(|| basis(n).0);
             let x = math::oriented(x);
             let y = cross(n, x);
             let span = |d: P| {
-                let (low, high) = inside.iter().map(|p| dot(sub(*p, c), d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
+                let (low, high) =
+                    inside.iter().map(|p| dot(sub(*p, c), d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
                 (high - low).max(0.0)
             };
             out.plane = Some(CloudFitPlaneResult { origin: add(c, middle), normal: n, x_dir: x, size: [span(x), span(y)] });

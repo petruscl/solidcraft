@@ -33,13 +33,21 @@ pub type P = [f64; 3];
 /// `a` made unit; `None` for one shorter than 1e-12 or not finite.
 #[must_use]
 pub fn unit(a: P) -> Option<P> {
-    length_and_unit(a).filter(|(n, _)| *n > 1e-12).map(|(_, u)| u)
+    length_and_unit(a)
+        .filter(|(n, _)| *n > 1e-12)
+        .map(|(_, u)| u)
 }
 
 /// `a` turned so that its largest component is positive: the same axis is always given one way.
 #[must_use]
 pub fn oriented(a: P) -> P {
-    let big = if a[2].abs() >= a[0].abs() && a[2].abs() >= a[1].abs() { a[2] } else if a[1].abs() >= a[0].abs() { a[1] } else { a[0] };
+    let big = if a[2].abs() >= a[0].abs() && a[2].abs() >= a[1].abs() {
+        a[2]
+    } else if a[1].abs() >= a[0].abs() {
+        a[1]
+    } else {
+        a[0]
+    };
     if big < 0.0 { scaled(a, -1.0) } else { a }
 }
 
@@ -53,7 +61,9 @@ pub fn basis(a: P) -> (P, P) {
 #[must_use]
 pub fn centroid(points: &[P]) -> P {
     let n = points.len().max(1) as f64;
-    points.iter().fold([0.0; 3], |m, p| add(m, scaled(*p, 1.0 / n)))
+    points
+        .iter()
+        .fold([0.0; 3], |m, p| add(m, scaled(*p, 1.0 / n)))
 }
 
 /// The principal directions of `points` about `about`: mean square spreads, ascending, and axes.
@@ -70,9 +80,15 @@ pub fn principal(points: &[P], about: P) -> ([f64; 3], [P; 3]) {
         }
     }
     match symmetric3(m) {
-        Ok(e) => (e.values.map(|v| v.max(0.0)), std::array::from_fn(|k| [e.vectors[0][k], e.vectors[1][k], e.vectors[2][k]])),
+        Ok(e) => (
+            e.values.map(|v| v.max(0.0)),
+            std::array::from_fn(|k| [e.vectors[0][k], e.vectors[1][k], e.vectors[2][k]]),
+        ),
         // No spread is told, which the callers refuse as a line or a spot.
-        Err(_) => ([0.0; 3], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+        Err(_) => (
+            [0.0; 3],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        ),
     }
 }
 
@@ -155,7 +171,11 @@ impl Shape {
             Shape::Circle { c, r } => {
                 let (x, y) = (p[0] - c[0], p[1] - c[1]);
                 let rho = det::hypot(x, y);
-                let (nx, ny) = if rho > 1e-12 { (x / rho, y / rho) } else { (0.0, 0.0) };
+                let (nx, ny) = if rho > 1e-12 {
+                    (x / rho, y / rho)
+                } else {
+                    (0.0, 0.0)
+                };
                 (rho - r, [-nx, -ny, -1.0, 0.0, 0.0])
             }
             Shape::Cylinder { c, a, r } => {
@@ -163,7 +183,11 @@ impl Shape {
                 let t = dot(d, a);
                 let q = sub(d, scaled(a, t));
                 let rho = length(q);
-                let n = if rho > 1e-12 { scaled(q, 1.0 / rho) } else { [0.0; 3] };
+                let n = if rho > 1e-12 {
+                    scaled(q, 1.0 / rho)
+                } else {
+                    [0.0; 3]
+                };
                 let (u, v) = basis(a);
                 let (nu, nv) = (dot(n, u), dot(n, v));
                 match free {
@@ -187,7 +211,10 @@ impl Shape {
                 };
                 Shape::Plane { c, n }
             }
-            Shape::Circle { c, r } => Shape::Circle { c: [c[0] + d[0], c[1] + d[1]], r: r + d[2] },
+            Shape::Circle { c, r } => Shape::Circle {
+                c: [c[0] + d[0], c[1] + d[1]],
+                r: r + d[2],
+            },
             Shape::Cylinder { c, a, r } => {
                 let (u, v) = basis(a);
                 let c = add(c, add(scaled(u, d[0]), scaled(v, d[1])));
@@ -204,11 +231,18 @@ impl Shape {
 }
 
 fn cost(shape: &Shape, points: &[P]) -> f64 {
-    points.iter().map(|p| det::powi(shape.residual(*p), 2)).sum()
+    points
+        .iter()
+        .map(|p| det::powi(shape.residual(*p), 2))
+        .sum()
 }
 
 /// `J^T J` and `J^T r` over `points`.
-fn normal_equations(shape: &Shape, points: &[P], free: Free) -> ([[f64; MAX_PARAMS]; MAX_PARAMS], Row) {
+fn normal_equations(
+    shape: &Shape,
+    points: &[P],
+    free: Free,
+) -> ([[f64; MAX_PARAMS]; MAX_PARAMS], Row) {
     let mut a = [[0.0; MAX_PARAMS]; MAX_PARAMS];
     let mut g = [0.0; MAX_PARAMS];
     for p in points {
@@ -257,7 +291,11 @@ pub fn refine(start: Shape, points: &[P], free: Free, stop: &dyn Fn() -> bool) -
         && let Some(found) = fit_along(points, a)
     {
         let c = sub(found.origin, scaled(a, dot(found.origin, a)));
-        return Shape::Cylinder { c, a, r: found.radius };
+        return Shape::Cylinder {
+            c,
+            a,
+            r: found.radius,
+        };
     }
     let n = start.params(free);
     let (mut shape, mut best) = (start, cost(&start, points));
@@ -313,7 +351,11 @@ pub fn radius_errors(shape: &Shape, points: &[P], free: Free) -> Option<(f64, f6
     let (radius, x, y) = (inverse(at)?, inverse(0)?, inverse(1)?);
     let free_points = points.len().saturating_sub(n).max(1) as f64;
     let variance = cost(shape, points) / free_points;
-    Some(((variance * radius).sqrt(), (variance * (x + y)).sqrt(), (points.len() as f64 * radius).sqrt()))
+    Some((
+        (variance * radius).sqrt(),
+        (variance * (x + y)).sqrt(),
+        (points.len() as f64 * radius).sqrt(),
+    ))
 }
 
 /// The standard error of the direction (a plane's normal, a cylinder's axis), in degrees, from the
@@ -335,7 +377,11 @@ pub fn direction_error(shape: &Shape, points: &[P], free: Free) -> Option<f64> {
         solve(a, e, n).map(|x| x[k]).filter(|v| *v > 0.0)
     };
     let variance = cost(shape, points) / points.len().saturating_sub(n).max(1) as f64;
-    Some((variance * (inverse(first)? + inverse(second)?)).sqrt().to_degrees())
+    Some(
+        (variance * (inverse(first)? + inverse(second)?))
+            .sqrt()
+            .to_degrees(),
+    )
 }
 
 /// The smallest arc, in degrees, about `centre` that holds the directions of the section points
@@ -350,7 +396,10 @@ pub fn circle_arc(flat: &[P], centre: [f64; 2]) -> f64 {
 #[must_use]
 pub fn cylinder_arc(points: &[P], c: P, a: P) -> f64 {
     let (u, v) = basis(a);
-    let flat: Vec<P> = points.iter().map(|p| [dot(sub(*p, c), u), dot(sub(*p, c), v), 0.0]).collect();
+    let flat: Vec<P> = points
+        .iter()
+        .map(|p| [dot(sub(*p, c), u), dot(sub(*p, c), v), 0.0])
+        .collect();
     circle_arc(&flat, [0.0, 0.0])
 }
 
@@ -401,23 +450,37 @@ fn circle_through(a: P, b: P, c: P) -> Option<Shape> {
     }
     let x = (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d;
     let y = (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d;
-    Some(Shape::Circle { c: [a[0] + x, a[1] + y], r: det::hypot(x, y) })
+    Some(Shape::Circle {
+        c: [a[0] + x, a[1] + y],
+        r: det::hypot(x, y),
+    })
 }
 
 /// The best of `tries` shapes, each through three of `points`, by its median squared distance to
 /// them.
-fn search(points: &[P], tries: usize, make: impl Fn(P, P, P) -> Option<Shape>) -> Option<(Shape, f64)> {
+fn search(
+    points: &[P],
+    tries: usize,
+    make: impl Fn(P, P, P) -> Option<Shape>,
+) -> Option<(Shape, f64)> {
     search_by(points, tries, 0.5, make)
 }
 
 /// [`search`] scoring each shape by the squared distance that this `share` of the points are within.
-fn search_by(points: &[P], tries: usize, share: f64, make: impl Fn(P, P, P) -> Option<Shape>) -> Option<(Shape, f64)> {
+fn search_by(
+    points: &[P],
+    tries: usize,
+    share: f64,
+    make: impl Fn(P, P, P) -> Option<Shape>,
+) -> Option<(Shape, f64)> {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut scratch = Vec::with_capacity(points.len());
     let mut best: Option<(Shape, f64)> = None;
     for _ in 0..tries {
         let mut pick = || points.get(rng.below(points.len())).copied();
-        let (Some(a), Some(b), Some(c)) = (pick(), pick(), pick()) else { break };
+        let (Some(a), Some(b), Some(c)) = (pick(), pick(), pick()) else {
+            break;
+        };
         let Some(shape) = make(a, b, c) else { continue };
         let score = square_within(&shape, points, share, &mut scratch);
         if best.is_none_or(|(_, s)| score < s) {
@@ -437,7 +500,8 @@ pub fn search_plane_near(points: &[P], guess: P, floor: f64) -> Option<(Shape, f
     let near = det::cos(near);
     let some = some_of(points, 1500);
     let (shape, score) = search_by(&some, 600, 0.25, |a, b, c| {
-        plane_through(a, b, c).filter(|s| matches!(s, Shape::Plane { n, .. } if dot(*n, guess).abs() >= near))
+        plane_through(a, b, c)
+            .filter(|s| matches!(s, Shape::Plane { n, .. } if dot(*n, guess).abs() >= near))
     })?;
     // A face of the points holds its quarter about as closely as the best plane of all does.
     let (_, best) = search_by(&some, 600, 0.25, plane_through)?;
@@ -466,7 +530,10 @@ pub fn search_offset(points: &[P], n: P) -> Shape {
     let mut along: Vec<f64> = points.iter().map(|p| dot(*p, n)).collect();
     along.sort_by(f64::total_cmp);
     let mid = along.get(along.len() / 2).copied().unwrap_or(0.0);
-    Shape::Plane { c: scaled(n, mid), n }
+    Shape::Plane {
+        c: scaled(n, mid),
+        n,
+    }
 }
 
 /// Directions over a half sphere, about ten degrees apart.
@@ -486,16 +553,34 @@ fn sphere_directions() -> Vec<P> {
 /// The circle that `points` make when seen along `a`, as a cylinder.
 fn cylinder_along(points: &[P], a: P, tries: usize) -> Option<(Shape, f64)> {
     let (u, v) = basis(a);
-    let flat: Vec<P> = points.iter().map(|p| [dot(*p, u), dot(*p, v), 0.0]).collect();
+    let flat: Vec<P> = points
+        .iter()
+        .map(|p| [dot(*p, u), dot(*p, v), 0.0])
+        .collect();
     let (circle, score) = search(&flat, tries, circle_through)?;
-    let Shape::Circle { c, r } = circle else { return None };
-    Some((Shape::Cylinder { c: add(scaled(u, c[0]), scaled(v, c[1])), a, r }, score))
+    let Shape::Circle { c, r } = circle else {
+        return None;
+    };
+    Some((
+        Shape::Cylinder {
+            c: add(scaled(u, c[0]), scaled(v, c[1])),
+            a,
+            r,
+        },
+        score,
+    ))
 }
 
 /// Where to start a cylinder fit. With `direction` only axes along it are tried; `normals`, when
 /// the points have them, propose one too.
 #[must_use]
-pub fn search_cylinder(points: &[P], direction: Option<P>, normals: &[P], free: Free, stop: &dyn Fn() -> bool) -> Option<Shape> {
+pub fn search_cylinder(
+    points: &[P],
+    direction: Option<P>,
+    normals: &[P],
+    free: Free,
+    stop: &dyn Fn() -> bool,
+) -> Option<Shape> {
     let some = some_of(points, 600);
     let few = some_of(&some, 200);
     let directions: Vec<P> = if let Some(d) = direction {
@@ -525,7 +610,11 @@ pub fn search_cylinder(points: &[P], direction: Option<P>, normals: &[P], free: 
         let mut shape = shape;
         for _ in 0..3 {
             let cut = 6.0 * 1.4826 * 1.4826 * median_square(&shape, &some, &mut scratch).max(1e-20);
-            let near: Vec<P> = some.iter().filter(|p| det::powi(shape.residual(**p), 2) <= cut).copied().collect();
+            let near: Vec<P> = some
+                .iter()
+                .filter(|p| det::powi(shape.residual(**p), 2) <= cut)
+                .copied()
+                .collect();
             if near.len() < 6 {
                 break;
             }
@@ -563,7 +652,11 @@ pub fn keep(residuals: &[f64], outliers: Outliers, floor: f64) -> Vec<bool> {
         Outliers::Sigma(k) => {
             let mut all = magnitudes();
             let mid = all.len() / 2;
-            let median = if all.is_empty() { 0.0 } else { *all.select_nth_unstable_by(mid, f64::total_cmp).1 };
+            let median = if all.is_empty() {
+                0.0
+            } else {
+                *all.select_nth_unstable_by(mid, f64::total_cmp).1
+            };
             (k * 1.4826 * median).max(floor)
         }
         Outliers::Ratio(share) => {
@@ -572,7 +665,9 @@ pub fn keep(residuals: &[f64], outliers: Outliers, floor: f64) -> Vec<bool> {
             if kept == 0 {
                 -1.0
             } else {
-                all.select_nth_unstable_by(kept - 1, f64::total_cmp).1.max(floor)
+                all.select_nth_unstable_by(kept - 1, f64::total_cmp)
+                    .1
+                    .max(floor)
             }
         }
     };
@@ -592,7 +687,8 @@ pub fn trimmed(
     stop: &dyn Fn() -> bool,
 ) -> Option<(Shape, Vec<bool>)> {
     if outliers == Outliers::None {
-        return (points.len() >= fewest).then(|| (refine(start, points, free, stop), vec![true; points.len()]));
+        return (points.len() >= fewest)
+            .then(|| (refine(start, points, free, stop), vec![true; points.len()]));
     }
     let mut shape = start;
     let mut used: Vec<bool> = Vec::new();
@@ -602,7 +698,12 @@ pub fn trimmed(
         if round > 0 && next == used || stop() {
             break;
         }
-        let chosen: Vec<P> = points.iter().zip(&next).filter(|(_, k)| **k).map(|(p, _)| *p).collect();
+        let chosen: Vec<P> = points
+            .iter()
+            .zip(&next)
+            .filter(|(_, k)| **k)
+            .map(|(p, _)| *p)
+            .collect();
         if chosen.len() < fewest {
             return None;
         }
@@ -623,8 +724,13 @@ pub fn flatness(points: &[P]) -> (f64, f64, [P; 3]) {
 /// The RMS distance to `shape` of the points marked in `used`.
 #[must_use]
 pub fn rms_of(shape: &Shape, points: &[P], used: &[bool]) -> f64 {
-    let (sum, n) =
-        points.iter().zip(used).filter(|(_, u)| **u).fold((0.0, 0usize), |(sum, n), (p, _)| (sum + det::powi(shape.residual(*p), 2), n + 1));
+    let (sum, n) = points
+        .iter()
+        .zip(used)
+        .filter(|(_, u)| **u)
+        .fold((0.0, 0usize), |(sum, n), (p, _)| {
+            (sum + det::powi(shape.residual(*p), 2), n + 1)
+        });
     (sum / n.max(1) as f64).sqrt()
 }
 
@@ -632,7 +738,10 @@ pub fn rms_of(shape: &Shape, points: &[P], used: &[bool]) -> f64 {
 #[must_use]
 pub fn flatten(points: &[P], n: P) -> Vec<P> {
     let (u, v) = basis(n);
-    points.iter().map(|p| [dot(*p, u), dot(*p, v), 0.0]).collect()
+    points
+        .iter()
+        .map(|p| [dot(*p, u), dot(*p, v), 0.0])
+        .collect()
 }
 
 /// The distance between two section points.
@@ -644,7 +753,9 @@ pub fn apart_2d(a: [f64; 2], b: [f64; 2]) -> f64 {
 /// The distance from `middle` of the farthest of the section points `flat`.
 #[must_use]
 pub fn reach_2d(flat: &[P], middle: [f64; 2]) -> f64 {
-    flat.iter().map(|p| apart_2d([p[0], p[1]], middle)).fold(0.0, f64::max)
+    flat.iter()
+        .map(|p| apart_2d([p[0], p[1]], middle))
+        .fold(0.0, f64::max)
 }
 
 /// The boundary of the points of a face around a hole (`inner`) or of the end of a pin: in each of
@@ -670,5 +781,6 @@ pub fn boundary(flat: &[P], middle: [f64; 2], sectors: usize, inner: bool) -> Ve
 #[must_use]
 pub fn filled(flat: &[P], spacing: f64) -> bool {
     let middle = centroid(flat);
-    flat.iter().any(|p| length(sub(*p, middle)) <= 2.0 * spacing)
+    flat.iter()
+        .any(|p| length(sub(*p, middle)) <= 2.0 * spacing)
 }

@@ -86,8 +86,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     let Some(view) = app.viewport.rect else { return };
-    let ids: Vec<ObjectId> =
-        solidcraft_engine::view::shown_point_clouds(&app.session).filter(|c| !c.filters.is_empty()).map(|c| c.id).collect();
+    let ids: Vec<ObjectId> = solidcraft_engine::view::shown_point_clouds(&app.session).filter(|c| !c.filters.is_empty()).map(|c| c.id).collect();
     if ids.is_empty() {
         return;
     }

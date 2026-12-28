@@ -24,9 +24,7 @@ pub(crate) fn note(ctx: &egui::Context, name: &str, rect: Rect) {
 /// Where `name` was drawn this frame or the last.
 pub(crate) fn drawn(ctx: &egui::Context, name: &str) -> Option<Rect> {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data(|d| d.get_temp::<(u64, Rect)>(key(ctx, name)))
-        .filter(|(f, r)| f.saturating_add(1) >= frame && r.is_positive())
-        .map(|(_, r)| r)
+    ctx.data(|d| d.get_temp::<(u64, Rect)>(key(ctx, name))).filter(|(f, r)| f.saturating_add(1) >= frame && r.is_positive()).map(|(_, r)| r)
 }
 
 /// `room` with what `taken` covers cut off it: from the bottom or the top when `taken` is wide,
