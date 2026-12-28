@@ -438,7 +438,7 @@ pub(super) fn components(s: &mut Session, p: &Value) -> Result<Value> {
                 // The piece the seed is in: its cloud's place in `splits` and its number.
                 let found = match seed {
                     Seed::Point(_, k) => splits.iter().enumerate().find_map(|(at, (split, _))| {
-                        (Some(&Some(split.cloud.id)) == seeded.get(i).and_then(Some))
+                        (Some(&Some(split.cloud.id)) == seeded.get(i))
                             .then(|| split.index.binary_search(k).ok().and_then(|i| split.piece.get(i).map(|n| (at, *n))))?
                     }),
                     Seed::Near(to) => {
