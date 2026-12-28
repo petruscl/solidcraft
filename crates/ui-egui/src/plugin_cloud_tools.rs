@@ -75,6 +75,8 @@ struct Stroke {
     rect: egui::Rect,
     view: [f64; 16],
     remove: bool,
+    /// The radius `marked` was worked out with: the whole stroke takes the brush's size as it ends.
+    radius: f32,
 }
 
 impl Brush {
@@ -91,6 +93,13 @@ impl Brush {
 
 pub(crate) fn radius(app: &SolveApp) -> f32 {
     app.plugin_menu.brush_radius.filter(|r| RADIUS.contains(r)).unwrap_or(DEFAULT_RADIUS)
+}
+
+/// One press of `+` or `-` with the brush on: its size by a seventh, at least a pixel.
+pub(crate) fn step_radius(app: &mut SolveApp, larger: bool) {
+    let size = radius(app);
+    let next = if larger { (size * 1.15).max(size + 1.0) } else { (size / 1.15).min(size - 1.0) };
+    app.plugin_menu.brush_radius = Some(next.round().clamp(*RADIUS.start(), *RADIUS.end()));
 }
 
 fn shown(app: &SolveApp) -> Vec<ObjectId> {
@@ -124,7 +133,7 @@ pub(crate) fn begin(app: &SolveApp, brush: &mut Brush, proj: &Proj, at: egui::Po
         };
         brush.grid = Some((key, grid));
     }
-    brush.stroke = Some(Stroke { places: vec![at], taken: 0, marked: Vec::new(), rect: proj.rect, view, remove });
+    brush.stroke = Some(Stroke { places: vec![at], taken: 0, marked: Vec::new(), rect: proj.rect, view, remove, radius: radius(app) });
     cover(brush, radius(app));
 }
 
@@ -157,6 +166,11 @@ fn cover(brush: &mut Brush, radius: f32) {
         }
     }
     let (Grid::Ready(grid), Some(stroke)) = (grid, &mut brush.stroke) else { return };
+    if stroke.radius != radius {
+        stroke.radius = radius;
+        stroke.taken = 0;
+        stroke.marked.clear();
+    }
     let local = |p: egui::Pos2| [p.x - stroke.rect.left(), p.y - stroke.rect.top()];
     while stroke.taken < stroke.places.len() {
         let Some(&at) = stroke.places.get(stroke.taken) else { break };
@@ -378,17 +392,25 @@ impl Pieces {
 }
 
 /// Where a tool's card sits: at the bottom of the view.
-fn card<R>(ctx: &egui::Context, rect: egui::Rect, name: &str, add: impl FnOnce(&mut egui::Ui) -> R) {
+/// A card at the bottom of `room`, the part of the view `rect` its controls leave free.
+fn card<R>(ctx: &egui::Context, rect: egui::Rect, room: egui::Rect, name: &str, add: impl FnOnce(&mut egui::Ui) -> R) {
     let id = egui::Id::unique((name, ctx.viewport_id()));
-    let anchor = egui::pos2(rect.center().x, rect.bottom() - 36.0);
-    ui_kit::Container::selection_card(ctx, id, anchor, rect, add);
+    let anchor = egui::pos2(rect.center().x, room.bottom().min(rect.bottom() - 36.0));
+    let shown = ui_kit::Container::selection_card(ctx, id, anchor, room, add);
+    crate::point_cloud_room::note(ctx, crate::point_cloud_room::TOOL_CARD, shown.response.rect);
+}
+
+fn room_for_card(app: &SolveApp, ctx: &egui::Context, rect: egui::Rect) -> egui::Rect {
+    let room = crate::point_cloud_room::room(app, ctx, rect);
+    crate::point_cloud_room::clear_of_cube(app, rect, room, egui::Rangef::new(rect.center().x - 200.0, rect.center().x + 200.0))
 }
 
 /// The brush's card: its size.
 pub(crate) fn brush_card(app: &mut SolveApp, ctx: &egui::Context, rect: egui::Rect) {
     let mut size = radius(app);
     let label = tr!(app, "ui.plugin_cloud_brush_size").to_string();
-    card(ctx, rect, "cloud_brush_size", |ui| {
+    let room = room_for_card(app, ctx, rect);
+    card(ctx, rect, room, "cloud_brush_size", |ui| {
         ui.set_width(260.0);
         ui.horizontal(|ui| {
             ui.label(label.as_str());
@@ -422,7 +444,8 @@ pub(crate) fn pieces_card(app: &SolveApp, ctx: &egui::Context, rect: egui::Rect,
         })
     };
     let mut changed = false;
-    card(ctx, rect, "cloud_pieces", |ui| {
+    let room = room_for_card(app, ctx, rect);
+    card(ctx, rect, room, "cloud_pieces", |ui| {
         ui.set_width(360.0);
         if let Some(gap) = &mut pieces.gap {
             let range = (pieces.suggested / 10.0).min(*gap)..=(pieces.suggested * 30.0).max(*gap);

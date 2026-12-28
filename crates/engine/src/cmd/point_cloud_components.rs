@@ -2,6 +2,7 @@
 //! (`pointcloud.components`). Nothing is deleted; a piece, all but the largest or the small ones
 //! become the point selection.
 
+use cad_geom::det::DetMath;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -78,15 +79,13 @@ impl Bounds {
     const EMPTY: Bounds = Bounds { low: [f64::INFINITY; 3], high: [f64::NEG_INFINITY; 3] };
 
     fn add(&mut self, p: P) {
-        for k in 0..3 {
-            self.low[k] = self.low[k].min(p[k]);
-            self.high[k] = self.high[k].max(p[k]);
-        }
+        self.low = std::array::from_fn(|k| self.low[k].min(p[k]));
+        self.high = std::array::from_fn(|k| self.high[k].max(p[k]));
     }
 
     /// The squared distance between two boxes.
     fn apart(&self, o: &Bounds) -> f64 {
-        (0..3).map(|k| (self.low[k] - o.high[k]).max(o.low[k] - self.high[k]).max(0.0).powi(2)).sum()
+        (0..3).map(|k| (self.low[k] - o.high[k]).max(o.low[k] - self.high[k]).max(0.0).det_powi(2)).sum()
     }
 }
 
@@ -154,7 +153,7 @@ impl Sorted<'_> {
                             spend(work, theirs.len())?;
                             if theirs.clone().any(|j| {
                                 let q = other.point(j);
-                                (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>() <= limit
+                                (0..3).map(|k| (p[k] - q[k]).det_powi(2)).sum::<f64>() <= limit
                             }) {
                                 return Ok(true);
                             }
@@ -398,7 +397,7 @@ pub(super) fn components(s: &mut Session, p: &Value) -> Result<Value> {
         splits.push((Split { cloud, index, piece, sizes }, points));
     }
     let total = listed.len();
-    listed.sort_by(|a, b| b.points.cmp(&a.points));
+    listed.sort_by_key(|a| std::cmp::Reverse(a.points));
     listed.truncate(MOST_LISTED);
     // The changes to the selection, in order: what each takes, by cloud and piece.
     let mut changes: Vec<(Op, Vec<(&PointCloud, Vec<bool>)>)> = Vec::new();
@@ -439,14 +438,14 @@ pub(super) fn components(s: &mut Session, p: &Value) -> Result<Value> {
                 // The piece the seed is in: its cloud's place in `splits` and its number.
                 let found = match seed {
                     Seed::Point(_, k) => splits.iter().enumerate().find_map(|(at, (split, _))| {
-                        (Some(&Some(split.cloud.id)) == seeded.get(i).map(Some).flatten())
+                        (Some(&Some(split.cloud.id)) == seeded.get(i))
                             .then(|| split.index.binary_search(k).ok().and_then(|i| split.piece.get(i).map(|n| (at, *n))))?
                     }),
                     Seed::Near(to) => {
                         let mut best: Option<(f64, usize, u32)> = None;
                         for (at, (split, points)) in splits.iter().enumerate() {
                             for (q, n) in points.iter().zip(&split.piece) {
-                                let d = (0..3).map(|k| (q[k] - to[k]).powi(2)).sum::<f64>();
+                                let d = (0..3).map(|k| (q[k] - to[k]).det_powi(2)).sum::<f64>();
                                 if best.is_none_or(|b| d < b.0) {
                                     best = Some((d, at, *n));
                                 }
@@ -520,7 +519,7 @@ mod tests {
             let mut parent: Vec<u32> = (0..points.len() as u32).collect();
             for i in 0..points.len() {
                 for j in 0..i {
-                    if (0..3).map(|k| (points[i][k] - points[j][k]).powi(2)).sum::<f64>() <= gap * gap {
+                    if (0..3).map(|k| (points[i][k] - points[j][k]).det_powi(2)).sum::<f64>() <= gap * gap {
                         join(&mut parent, i as u32, j as u32);
                     }
                 }

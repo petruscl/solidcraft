@@ -375,3 +375,80 @@ fn a_brush_stroke_in_perspective_takes_the_points_under_it() {
         assert!(*m || off >= 17.0, "point {k} was missed, {off} px from the stroke");
     }
 }
+
+#[test]
+fn plus_and_minus_size_the_brush_while_it_is_on_and_zoom_otherwise() {
+    let mut h = harness();
+    h.settle();
+    let ctx = egui::Context::default();
+    let press = |h: &mut Harness, key: egui::Key, repeat: bool| {
+        assert!(crate::navigation::view_key(&mut h.app, &ctx, key, egui::Modifiers::NONE, repeat), "{key:?}");
+    };
+    let start = crate::plugin_cloud_tools::radius(&h.app);
+    // Without the brush the keys are the view's zoom.
+    let distance = h.app.cam.distance;
+    press(&mut h, egui::Key::Plus, false);
+    h.settle();
+    assert_eq!(crate::plugin_cloud_tools::radius(&h.app), start);
+    assert!(h.app.cam.distance < distance, "{} {distance}", h.app.cam.distance);
+
+    open_entry(&mut h.app, 0, 0);
+    h.settle();
+    let distance = h.app.cam.distance;
+    press(&mut h, egui::Key::Plus, false);
+    let larger = crate::plugin_cloud_tools::radius(&h.app);
+    assert!(larger > start);
+    press(&mut h, egui::Key::Equals, true);
+    assert!(crate::plugin_cloud_tools::radius(&h.app) > larger, "held, it repeats");
+    press(&mut h, egui::Key::Minus, false);
+    assert_eq!(crate::plugin_cloud_tools::radius(&h.app), larger);
+    for _ in 0..100 {
+        press(&mut h, egui::Key::Minus, true);
+    }
+    assert_eq!(crate::plugin_cloud_tools::radius(&h.app), *crate::plugin_cloud_tools::RADIUS.start());
+    for _ in 0..100 {
+        press(&mut h, egui::Key::Equals, true);
+    }
+    assert_eq!(crate::plugin_cloud_tools::radius(&h.app), *crate::plugin_cloud_tools::RADIUS.end());
+    h.settle();
+    assert_eq!(h.app.cam.distance, distance, "the view did not zoom");
+    press(&mut h, egui::Key::PageUp, false);
+    h.settle();
+    assert!(h.app.cam.distance < distance, "PageUp still zooms");
+}
+
+#[test]
+fn the_cards_stand_above_the_navigation_bar_and_clear_of_one_another() {
+    let mut h = harness();
+    let cloud = h.app.session.doc.point_clouds[0].id;
+    for (width, height) in [(1600, 1000), (900, 620)] {
+        h.call("ui.resize", json!({"width": width, "height": height}));
+        for entry in [0, 2] {
+            open_entry(&mut h.app, 0, entry);
+            h.step(&json!({"frames": 6})).unwrap();
+            let view = h.app.viewport.rect.unwrap();
+            let bar = crate::canvas::nav_bar_in(&h.ctx, view).expect("the bar is drawn");
+            let card = crate::point_cloud_room::drawn(&h.ctx, crate::point_cloud_room::TOOL_CARD).expect("the card is drawn");
+            assert!(!card.intersects(bar), "{width}x{height}: card {card:?} over the bar {bar:?}");
+            assert!(view.expand(1.0).contains_rect(card), "{width}x{height}: card {card:?} outside {view:?}");
+        }
+        // The filter notice and the fit panel keep clear too.
+        h.app.run("pointcloud.edit", json!({"cloud": cloud, "filters": [{"property": "x", "range": [1, 99999]}]})).unwrap();
+        h.app.run("pointcloud.select", json!({"box": [[-1e6, -1e6, -1e6], [1e6, 1e6, 1e6]]})).unwrap();
+        crate::point_cloud_fit_ui::open(&mut h.app, "circle");
+        h.step(&json!({"frames": 8})).unwrap();
+        let view = h.app.viewport.rect.unwrap();
+        let bar = crate::canvas::nav_bar_in(&h.ctx, view).unwrap();
+        let notice = crate::point_cloud_room::drawn(&h.ctx, crate::point_cloud_room::NOTICE).expect("the notice is drawn");
+        let tool = crate::point_cloud_room::drawn(&h.ctx, crate::point_cloud_room::TOOL_CARD).unwrap();
+        let id = egui::Id::unique(("point_cloud_fit", h.ctx.viewport_id()));
+        let fit = h.ctx.memory(|m| m.area_rect(id)).expect("the fit panel is drawn");
+        for (name, card) in [("notice", notice), ("fit panel", fit)] {
+            assert!(!card.intersects(bar), "{width}x{height}: {name} {card:?} over the bar {bar:?}");
+        }
+        assert!(!notice.intersects(tool), "{notice:?} {tool:?}");
+        assert!(!fit.intersects(tool), "{width}x{height}: {fit:?} over {tool:?}");
+        h.app.tree.cloud_fit = None;
+        h.app.run("edit.undo", json!({})).unwrap();
+    }
+}

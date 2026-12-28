@@ -3,6 +3,7 @@
 //! agree with their points: a cloud inserted with Y up by an earlier version had its points
 //! stood up and its normals left as the file had them.
 
+use cad_geom::det::DetMath;
 use std::borrow::Cow;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -28,7 +29,7 @@ const SAMPLES: usize = 1_000;
 
 /// Report how far the work is, and stop it when it was canceled.
 pub(super) fn step(cmd: &str, stage: &str, done: usize, total: usize) -> Result<()> {
-    if done % BATCH != 0 {
+    if !done.is_multiple_of(BATCH) {
         return Ok(());
     }
     if solidcraft_doc::progress::cancelled() {
@@ -170,18 +171,16 @@ pub(super) fn eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
         if a[p][q].abs() <= 1e-15 * (a[0][0].abs() + a[1][1].abs() + a[2][2].abs()) {
             break;
         }
-        let angle = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
-        let (sin, cos) = angle.sin_cos();
-        for k in 0..3 {
-            let (x, y) = (a[k][p], a[k][q]);
-            a[k][p] = cos * x - sin * y;
-            a[k][q] = sin * x + cos * y;
+        let angle = 0.5 * (2.0 * a[p][q]).det_atan2(a[q][q] - a[p][p]);
+        let (sin, cos) = angle.det_sin_cos();
+        for row in &mut a {
+            let (x, y) = (row[p], row[q]);
+            row[p] = cos * x - sin * y;
+            row[q] = sin * x + cos * y;
         }
-        for k in 0..3 {
-            let (x, y) = (a[p][k], a[q][k]);
-            a[p][k] = cos * x - sin * y;
-            a[q][k] = sin * x + cos * y;
-        }
+        let (first, second) = (a[p], a[q]);
+        a[p] = std::array::from_fn(|k| cos * first[k] - sin * second[k]);
+        a[q] = std::array::from_fn(|k| sin * first[k] + cos * second[k]);
         for row in &mut v {
             let (x, y) = (row[p], row[q]);
             row[p] = cos * x - sin * y;

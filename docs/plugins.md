@@ -554,6 +554,8 @@ An array property annotated `"x-solidcraft-point-clouds": true` is drawn as a li
 
 `"x-solidcraft-host-command": "pointcloud.export"` makes an entry's button open the app's own dialog for that command; the plugin's code is not run and it needs no permission for it, since the user answers the dialog. Allowed: `pointcloud.export` and `pointcloud.merge`, which lists the clouds picked in the Browser to be confirmed or corrected, and merges nothing when fewer than two are picked. Older builds ignore the annotation and run the entry.
 
+`"x-solidcraft-cloud-fit": "plane"` (or `"circle"`, `"cylinder"`) makes an entry's button open the app's panel that fits that shape to the selected points of the point clouds with `pointcloud.fit_feature`; the button in the plugin's tab is disabled while nothing is selected, and its tooltip says how to select (reached another way, it only says the same). The plugin's code is not run and it needs no permission for it.
+
 ### Picking point-cloud points in the viewport
 
 A command entry whose root `input_schema` says `"x-solidcraft-cloud-pick": true` takes viewport

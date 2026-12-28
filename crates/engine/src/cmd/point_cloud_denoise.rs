@@ -7,6 +7,7 @@
 //! explains the neighbours, or two faces meet closer than the points resolve, the point is left
 //! alone and counted as not judged.
 
+use cad_geom::det::DetMath;
 use solidcraft_doc::point_cloud::PointCloud;
 
 use super::cloud_normals::{Grid, eigen, step};
@@ -162,7 +163,7 @@ fn curve(points: &[P], of: &[u32], at: P, band: f64, rounds: usize) -> Option<Cu
         for (r, row) in a.iter_mut().enumerate() {
             row[r] += 1e-9;
         }
-        let Some(c) = solve(&a, b) else { return None };
+        let c = solve(&a, b)?;
         best = Some((c, a));
         let mut apart: Vec<f64> = rows.iter().map(|r| off(&c, r)).collect();
         let cut = band.max(2.5 * median(&mut apart));
@@ -175,7 +176,7 @@ fn curve(points: &[P], of: &[u32], at: P, band: f64, rounds: usize) -> Option<Cu
     let (c, a) = best?;
     let share = rows.iter().filter(|r| off(&c, r) <= band).count() as f64 / rows.len().max(1) as f64;
     let leverage = solve(&a, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]).map_or(f64::INFINITY, |h| h[0].max(0.0));
-    let slope = (1.0 + (c[1] / scale).powi(2) + (c[2] / scale).powi(2)).sqrt();
+    let slope = (1.0 + (c[1] / scale).det_powi(2) + (c[2] / scale).det_powi(2)).sqrt();
     Some(Curve { off: c[0].abs() / slope, leverage, share })
 }
 

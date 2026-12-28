@@ -246,6 +246,15 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: 
     let drags = (!app.tree.search.on()).then_some(super::DRAG_CLOUDS);
     for (at, (id, name, visible)) in clouds.into_iter().enumerate() {
         let cloud_key = format!("point_cloud:{id}");
+        // A filtered cloud says so: a funnel that opens the card with its filters.
+        let funnel = format!("{cloud_key}:filter");
+        let kept = crate::point_cloud_filter_notice::counts(app, rows.ui().ctx(), id).map(|(shown, total)| {
+            tr!("ui.point_cloud_filtered.tip", shown = &shown.to_string(), total = &total.to_string()).to_string()
+        });
+        let actions: Vec<_> = kept
+            .iter()
+            .map(|tip| crate::ui_kit::TreeAction { icon: "filter", hover_only: false, label: tip, reason: None, target: &funnel })
+            .collect();
         let r = node_row(
             rows,
             Spec { key: &cloud_key, drag: drags, ..Default::default() },
@@ -258,6 +267,7 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: 
                 rename: true,
                 dim: !visible || !shown,
                 selected: app.tree.picked_clouds.contains(&id),
+                actions: &actions,
                 ..Default::default()
             },
         );
@@ -273,6 +283,9 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: 
         }
         if r.eye {
             let _ = app.run("pointcloud.edit", json!({ "cloud": id, "visible": !visible }));
+        }
+        if r.actions.contains(&funnel) {
+            app.tree.cloud_panel = Some(CloudPanel::new(app, id));
         }
         let adding = !r.keyed && rows.ui().input(|i| i.modifiers.command || i.modifiers.ctrl);
         let ranging = !r.keyed && rows.ui().input(|i| i.modifiers.shift);
@@ -492,10 +505,8 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
         .show(ctx, true, |ui| {
             ui_kit::row(ui, solidcraft_ui_text::tr_label("Points"), |ui| ui.label(c.len().to_string()));
             // The dots' size, where some points are dots: those no segment or triangle ends on.
-            if dots > 0 {
-                if dots < c.len() {
-                    ui_kit::row(ui, solidcraft_ui_text::tr_label("Dots"), |ui| ui.label(dots.to_string()));
-                }
+            if dots > 0 && dots < c.len() {
+                ui_kit::row(ui, solidcraft_ui_text::tr_label("Dots"), |ui| ui.label(dots.to_string()));
             }
             let units: Vec<&str> = UNITS.iter().map(|(u, _)| *u).collect();
             let was = units.iter().position(|u| *u == c.units).unwrap_or(0);

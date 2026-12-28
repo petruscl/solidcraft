@@ -55,6 +55,7 @@
 //! the release runs the entry with `{"drag": {"cloud", "matrix", "with"}}`, the cloud's new placement as
 //! `pointcloud.edit` takes it. The host changes nothing itself.
 
+use cad_geom::det::DetMath;
 use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
@@ -300,6 +301,11 @@ pub(crate) fn drawing(app: &SolveApp) -> bool {
     current(app).is_some_and(|p| p.outline.is_some() || p.brush.painting())
 }
 
+/// Whether the brush is on, with its card: `+` and `-` then size it instead of zooming.
+pub(crate) fn brush_active(app: &SolveApp) -> bool {
+    app.tool.is_none() && app.dialog.is_none() && current(app).is_some_and(|p| p.areas == Some("brush"))
+}
+
 /// Bring the Browser (`at[0]`) or the orbit gizmo (`at[1]`) back, or take it off again, for the
 /// mode that hides it.
 pub(crate) fn toggle_hidden(app: &mut SolveApp, at: [bool; 2]) {
@@ -355,7 +361,11 @@ fn frame(app: &mut SolveApp, panes: [(u64, ObjectId); 2]) {
 
 /// Draws the mode's markers over the view, numbered and colored by pair.
 pub(crate) fn paint(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
+    // Cut at this view's rectangle, as the points are: a mark past the divider of a split window
+    // must not show over the other half.
+    let painter = &painter.with_clip_rect(proj.rect);
     paint_selection(app, painter, proj);
+    crate::point_cloud_fit_ui::paint(app, painter, proj);
     let Some(pick) = app.plugin_menu.cloud_pick.as_ref().filter(|p| p.session == app.session.uid) else { return };
     const COLORS: [egui::Color32; 3] =
         [egui::Color32::from_rgb(220, 40, 40), egui::Color32::from_rgb(20, 150, 60), egui::Color32::from_rgb(130, 60, 200)];
@@ -413,6 +423,10 @@ const HIGHLIGHT: usize = 100_000;
 
 /// Draws the selected points of the shown clouds over the view.
 fn paint_selection(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
+    // The distances a fit shows must not be painted over.
+    if crate::point_cloud_fit_ui::shows_distances(app) {
+        return;
+    }
     let step = app.session.cloud_selection.count(&app.session.doc.point_clouds) / HIGHLIGHT + 1;
     let mut mesh = egui::Mesh::default();
     for c in solidcraft_engine::view::shown_point_clouds(&app.session).filter(|c| !hidden_in_view(app, c.id)) {
@@ -499,7 +513,7 @@ fn pair_tag(rect: egui::Rect, index: usize, count: usize) -> egui::Rect {
 /// Whether the view being drawn is the half left of the divider.
 fn left_half(app: &SolveApp, pick: &CloudPick) -> bool {
     let view = app.viewport.compass_view.unwrap_or_else(|| app.docs.views.active().id);
-    pick.split.as_ref().map_or(true, |s| s.panes[0].0 == view)
+    pick.split.as_ref().is_none_or(|s| s.panes[0].0 == view)
 }
 
 /// Each half's cloud name, and the pairs along the divider.
@@ -528,8 +542,8 @@ fn paint_split(app: &SolveApp, painter: &egui::Painter, proj: &Proj, pick: &Clou
         let [browser, gizmo] = view_buttons(proj.rect);
         let browser_text = if hides_browser(app) { tr!(app, "ui.plugin_cloud_show_browser") } else { tr!(app, "ui.plugin_cloud_hide_browser") };
         let gizmo_text = if hides_gizmo(app) { tr!(app, "ui.plugin_cloud_show_gizmo") } else { tr!(app, "ui.plugin_cloud_hide_gizmo") };
-        tag(browser, egui::Color32::from_black_alpha(190), &browser_text);
-        tag(gizmo, egui::Color32::from_black_alpha(190), &gizmo_text);
+        tag(browser, egui::Color32::from_black_alpha(190), browser_text);
+        tag(gizmo, egui::Color32::from_black_alpha(190), gizmo_text);
     }
     if left_half(app, pick) {
         for (i, (label, text, worst)) in pick.pairs.iter().enumerate() {
@@ -1077,7 +1091,7 @@ fn begin(app: &mut SolveApp, proj: &Proj, press: egui::Pos2) {
     let mut sum = Vec3::ZERO;
     let mut count = 0.0;
     for corner in corners {
-        sum = sum + corner;
+        sum += corner;
         count += 1.0;
     }
     if count == 0.0 {
@@ -1118,7 +1132,7 @@ fn step(drag: &Drag, proj: &Proj, at: egui::Pos2, turning: bool) -> Option<Mat> 
         let middle = proj.to_screen(drag.center)?;
         let (a, b) = (drag.press - middle, at - middle);
         // Screen y points down, so a clockwise sweep is a positive turn about the view direction.
-        let (sin, cos) = f64::from(b.y.atan2(b.x) - a.y.atan2(a.x)).sin_cos();
+        let (sin, cos) = f64::from(b.y.det_atan2(b.x) - a.y.det_atan2(a.x)).det_sin_cos();
         for (column, axis) in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)].into_iter().enumerate() {
             let turned = axis * cos + n.cross(axis) * sin + n * (n.dot(axis) * (1.0 - cos));
             m[column] = [turned.x, turned.y, turned.z, 0.0];

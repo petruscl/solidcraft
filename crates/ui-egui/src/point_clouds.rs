@@ -492,6 +492,8 @@ pub fn legend(app: &SolveApp, painter: &Painter, viewport: egui::Rect) -> Vec<eg
         let panel = egui::Rect::from_min_size(egui::pos2(right - LEGEND_WIDTH, area.top()), egui::vec2(LEGEND_WIDTH, tall + around));
         right = panel.left() - 8.0;
         drawn_at.push(panel);
+        let all = drawn_at.iter().fold(panel, |all, one| all.union(*one));
+        crate::point_cloud_room::note(painter.ctx(), crate::point_cloud_room::LEGENDS, all);
         painter.rect_filled(panel, 4.0, t.overlay);
         let text = |at: egui::Pos2, align: egui::Align2, what: &str, color: egui::Color32| {
             painter.text(at, align, what, font.clone(), color);

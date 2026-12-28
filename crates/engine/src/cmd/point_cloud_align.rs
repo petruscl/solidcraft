@@ -7,6 +7,7 @@
 //! (one flat datum leaves three) is not moved in. The new placement is kept only when it fits
 //! better than the one the cloud had.
 
+use cad_geom::det::DetMath;
 use cad_values::Vec3;
 use serde_json::Value;
 use solidcraft_doc::mat_mul;
@@ -84,9 +85,9 @@ fn align(s: &mut Session, p: &Value) -> Result<Value> {
     let (mut moved_mm, mut turned_deg) = (0.0, 0.0);
     if moved {
         let to = total.apply(middle);
-        moved_mm = ((to.x - middle.x).powi(2) + (to.y - middle.y).powi(2) + (to.z - middle.z).powi(2)).sqrt();
+        moved_mm = ((to.x - middle.x).det_powi(2) + (to.y - middle.y).det_powi(2) + (to.z - middle.z).det_powi(2)).sqrt();
         let trace = total.r[0][0] + total.r[1][1] + total.r[2][2];
-        turned_deg = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0).acos().to_degrees();
+        turned_deg = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0).det_acos().to_degrees();
         let mut cloud = s.doc.point_clouds.get(ci).ok_or_else(|| bad(cmd, "point cloud"))?.clone();
         // A placement is stored by columns.
         let mut step = [[0.0; 4]; 4];

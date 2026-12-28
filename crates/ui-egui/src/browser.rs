@@ -343,6 +343,7 @@ pub(crate) fn forget_cloud_picks(app: &mut SolveApp) {
     app.tree.cloud_anchor = None;
     app.tree.cloud_export = None;
     app.tree.cloud_merge = None;
+    app.tree.cloud_fit = None;
     // A running merge or export is left alone: it ends on its own design ([`crate::point_cloud_job`]).
     close_cloud_rename(app);
     app.tree.clouds_of = Some((app.session.uid, app.session.document_id.clone()));
@@ -557,6 +558,10 @@ pub struct TreeState {
     pub(crate) cloud_ready: Vec<crate::point_cloud_job::Job>,
     /// The Export Point Clouds dialog, while it is open.
     pub(crate) cloud_export: Option<crate::point_cloud_export_ui::Dialog>,
+    /// What the filters of the clouds keep, counted when they change.
+    pub(crate) cloud_filtered: Vec<crate::point_cloud_filter_notice::Counted>,
+    /// The panel fitting a shape to the selected points.
+    pub(crate) cloud_fit: Option<crate::point_cloud_fit_ui::Panel>,
     /// The cloud a Shift+click ranges from.
     pub cloud_anchor: Option<ObjectId>,
     /// The design (session and document) the picked clouds are of: ids are per document.
@@ -2669,6 +2674,8 @@ pub(crate) fn editors(app: &mut SolveApp, ui: &mut egui::Ui) {
     point_clouds::panel(app, ui.ctx());
     crate::point_cloud_export_ui::show(app, ui.ctx());
     crate::point_cloud_merge_ui::show(app, ui.ctx());
+    crate::point_cloud_fit_ui::show(app, ui.ctx());
+    crate::point_cloud_filter_notice::show(app, ui.ctx());
     crate::point_cloud_job::show(app, ui.ctx());
     crate::sketch_attachment_ui::panel(app, ui.ctx());
 }

@@ -28,13 +28,15 @@ mod reorder_clouds;
 mod cloud_components;
 #[path = "point_cloud_denoise.rs"]
 mod cloud_denoise;
+#[path = "point_cloud_feature.rs"]
+mod cloud_feature;
 use crate::params::{bad, bool_, str_};
 use crate::schema::point_cloud::{
     PointCloudApplySelectionParams, PointCloudApplySelectionResult, PointCloudNormalsParams, PointCloudNormalsResult, PointCloudReorderParams, PointCloudReorderResult, PointCloudDeleteParams, PointCloudDeleteResult, PointCloudDenoiseParams,
     PointCloudEditParams, PointCloudEditResult, PointCloudExportParams, PointCloudExportResult, PointCloudRestoreParams, PointCloudRestoreResult, PointCloudFilter, PointCloudFilterKeeps, PointCloudInfo, PointCloudInsertParams,
     PointCloudInsertResult, PointCloudListParams, PointCloudListResult, PointCloudMergeParams, PointCloudMergeResult, PointCloudProperty,
     PointCloudComponentsParams, PointCloudComponentsResult, PointCloudDenoiseResult, PointCloudReloadParams, PointCloudReloadResult, PointCloudSampleParams, PointCloudSampleResult, PointCloudSelectParams, PointCloudSelectResult,
-    PointCloudTrimParams, PointCloudTrimResult,
+    PointCloudTrimParams, PointCloudTrimResult, PointCloudFitFeatureParams, PointCloudFitFeatureResult,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
@@ -49,6 +51,7 @@ const SAMPLE_CONTRACT: TypedContract<PointCloudSampleParams> = TypedContract::ne
 
 const TRIM_CONTRACT: TypedContract<PointCloudTrimParams> = TypedContract::new();
 const DENOISE_CONTRACT: TypedContract<PointCloudDenoiseParams> = TypedContract::new();
+const FIT_CONTRACT: TypedContract<PointCloudFitFeatureParams> = TypedContract::new();
 const COMPONENTS_CONTRACT: TypedContract<PointCloudComponentsParams> = TypedContract::new();
 
 const MERGE_CONTRACT: TypedContract<PointCloudMergeParams> = TypedContract::new();
@@ -137,6 +140,11 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&DENOISE_CONTRACT)
         .output(output_schema_for::<PointCloudDenoiseResult>)
         .params("cloud: id or name; method?: neighbors|plane (default neighbors). neighbors: neighbors?: 4…64 (default 16); sigma?: 0.5…10 (default 2): the points whose mean distance to their nearest neighbors is over the cloud's mean by more than sigma standard deviations. plane: radius?: mm, max_error?: mm (default: from the measured noise): the points farther than max_error from the surface (plane or curve) their neighbors within radius make, sparing edges and corners; where no surface explains the neighbors the point is left alone. With both methods the points a filter hides stay, and still serve as neighbors. preview?: bool (erase nothing: select what would be erased, in place of this cloud's selection; only points the filters keep); visible_only?: bool and view?: [16 numbers] (with preview: only the front surface) → cloud, removed, points, selected (with preview), spared, unjudged, hidden_kept (points a filter hides), noise, radius, max_error (mm, plane only); one undo step"),
+    CommandSpec::new("pointcloud.fit_feature", "Fit Feature to Points", crate::checked!("pointcloud.fit_feature", cloud_feature::fit_feature))
+        .icon("plane_three_points")
+        .contract(&FIT_CONTRACT)
+        .output(output_schema_for::<PointCloudFitFeatureResult>)
+        .params("kind: plane|circle|cylinder; the points are the selected ones of the shown clouds, or with box: [[x,y,z], [x,y,z]] (mm) the shown points in it; clouds?: [id or name]; outliers?: {sigma: 1…10} | {ratio: 0…0.5} | {distance: mm} | {none: true} (default sigma 3); axis?: {direction: [x,y,z], fixed?: bool} (cylinder axis, plane or circle normal; a guess unless fixed); circle only: plane?: XY|XZ|YZ|construction plane|{normal, origin?} (default estimated), sampling?: wall|edge (edge: the points are the face around a hole or the end of a pin), offset?: mm and thickness?: mm (a slab about the plane); side?: auto|hole|pin; color?: bool (color the points by their distance to the shape); create?: true|plane|sketch|point|axis (a construction plane; a sketch circle or a center point; a construction axis) → kind, points, points_used, points_discarded, rms_mm, max_error_mm, residual_p1_mm, residual_p99_mm, residual_min_mm, residual_max_mm, min_point, max_point, plane|circle|cylinder (parameters), covered_angle_deg, radius_std_error_mm, center_std_error_mm, radius_noise_factor, side, point_spacing_mm, unstable, warnings, colored, created. Without create and color nothing changes; with them, one undo step. A shape the points do not determine is refused. The errors are of the fit, not a measurement uncertainty"),
     CommandSpec::new("pointcloud.components", "Find Cloud Pieces", crate::checked!("pointcloud.components", cloud_components::components))
         .icon("select")
         .noundo()
@@ -690,7 +698,7 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         let within: Vec<_> = clouds.iter().filter(|c| !c.filters.is_empty()).map(|c| (*c, select_points::takeable(c, front.as_ref()))).collect();
         if within.is_empty() {
-            return Err(bad(cmd, "no cloud has a filter: set one on a property first"));
+            return Err(bad(cmd, "no cloud has a filter: add one first in the cloud's Edit Point Cloud card, under Filter by"));
         }
         within
     };

@@ -5266,7 +5266,7 @@ fn work_prompt(app: &mut SolveApp, ctx: &egui::Context) -> bool {
         .actions(tr!("document.quit_work_quit"), tr!("document.quit_work_stay"), None)
         .selected(ui_kit::Action::Cancel)
         .show(ctx, true, |ui| {
-            ui_kit::text(ui, &body, ui_kit::Text::Report("quit_work", false));
+            ui_kit::text(ui, body, ui_kit::Text::Report("quit_work", false));
         });
     let escape = ctx.input(|x| x.key_pressed(egui::Key::Escape));
     if escape {

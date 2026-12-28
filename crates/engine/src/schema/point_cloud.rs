@@ -439,6 +439,231 @@ pub struct PointCloudDeleteResult {
 #[schemars(deny_unknown_fields)]
 pub struct PointCloudListParams {}
 
+/// The shape `pointcloud.fit_feature` fits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudFitKind {
+    Plane,
+    Circle,
+    Cylinder,
+}
+
+/// Which points the fit leaves out: one of the four.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct CloudFitOutliers {
+    /// Farther from the shape than this many robust standard deviations (1.4826 times the median
+    /// distance), 1 to 10.
+    pub sigma: Option<f64>,
+    /// This share of the points, the farthest, 0 to 0.5.
+    pub ratio: Option<f64>,
+    /// Farther from the shape than this (mm).
+    pub distance: Option<f64>,
+    /// `true`: every point is fitted.
+    pub none: Option<bool>,
+}
+
+/// A direction the fit is guided by.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct CloudFitAxis {
+    /// The axis of a cylinder, the normal of a plane or of a circle's plane.
+    pub direction: [f64; 3],
+    /// `true`: the fit keeps the direction as given; default false: it starts from it.
+    pub fixed: Option<bool>,
+}
+
+/// A plane given by numbers, in the design.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct CloudFitPlaneValues {
+    pub normal: [f64; 3],
+    /// A point of the plane (mm). Default: the middle of the points.
+    pub origin: Option<[f64; 3]>,
+}
+
+/// The plane a circle is seen in.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum CloudFitPlane {
+    /// `XY`, `XZ`, `YZ`, or a construction plane by name or id.
+    Named(IdOrName),
+    Given(CloudFitPlaneValues),
+}
+
+/// Where the points of a circle lie on the feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudFitSampling {
+    /// On the circle itself: the wall of a hole or of a pin.
+    Wall,
+    /// On the face around a hole or on the end of a pin: the circle is its boundary.
+    Edge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudFitSide {
+    Auto,
+    Hole,
+    Pin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudFitElement {
+    Plane,
+    Sketch,
+    Point,
+    Axis,
+}
+
+/// `true` for the kind's own element, or the element by name.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum CloudFitCreate {
+    Flag(bool),
+    Element(CloudFitElement),
+}
+
+/// Parameters of `pointcloud.fit_feature`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PointCloudFitFeatureParams {
+    pub kind: CloudFitKind,
+    /// The clouds to take points from, by id or name. Default: every shown cloud.
+    pub clouds: Option<Vec<IdOrName>>,
+    /// Two opposite corners of a box in the design (mm): the shown points in it are fitted,
+    /// instead of the selected ones.
+    #[serde(rename = "box")]
+    pub area_box: Option<[[f64; 3]; 2]>,
+    /// Default: `{"sigma": 3}`.
+    pub outliers: Option<CloudFitOutliers>,
+    pub axis: Option<CloudFitAxis>,
+    /// Circle only: the plane it lies in. Default: estimated from the points.
+    pub plane: Option<CloudFitPlane>,
+    /// Circle only. Default: wall.
+    pub sampling: Option<CloudFitSampling>,
+    /// Circle only: with `thickness`, only the points of a slab about the plane moved this far
+    /// (mm) along its normal.
+    pub offset: Option<f64>,
+    /// Circle only: the thickness (mm) of that slab.
+    pub thickness: Option<f64>,
+    /// Circle and cylinder: whether it is a hole or a pin. Default: auto, told by the normals
+    /// when the points have them.
+    pub side: Option<CloudFitSide>,
+    /// Also color the points by their distance to the fitted shape.
+    pub color: Option<bool>,
+    /// Also make the element in the design.
+    pub create: Option<CloudFitCreate>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CloudFitPlaneResult {
+    pub origin: [f64; 3],
+    pub normal: [f64; 3],
+    pub x_dir: [f64; 3],
+    /// The fitted points' length along `x_dir` and width across it (mm).
+    pub size: [f64; 2],
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CloudFitCircleResult {
+    pub center: [f64; 3],
+    pub normal: [f64; 3],
+    pub radius: f64,
+    pub diameter: f64,
+    /// given, axis, fitted (the plane of the points) or cylinder (the axis of their wall).
+    pub plane_source: String,
+    /// The standard error of the normal, when it was taken from the points (degrees).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normal_std_error_deg: Option<f64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CloudFitCylinderResult {
+    /// The point of the axis at the middle of the points used.
+    pub point: [f64; 3],
+    pub direction: [f64; 3],
+    pub radius: f64,
+    pub diameter: f64,
+    /// The points used reach from `start` to `end` along the axis.
+    pub length: f64,
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    /// The standard error of the direction, when it was fitted (degrees).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction_std_error_deg: Option<f64>,
+}
+
+/// The element made in the design.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CloudFitCreated {
+    pub element: String,
+    pub name: String,
+}
+
+/// What `pointcloud.fit_feature` returns. Errors are of the fit (the distances of the points from
+/// the shape), not a measurement uncertainty.
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct PointCloudFitFeatureResult {
+    pub kind: String,
+    /// The points given to the fit: selected, or in the box (and in the slab).
+    pub points: usize,
+    /// Edge sampling: the boundary points found, which are what is fitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boundary_points: Option<usize>,
+    pub points_used: usize,
+    pub points_discarded: usize,
+    /// none, sigma, ratio or distance, and its value.
+    pub outliers: String,
+    pub outlier_value: f64,
+    pub rms_mm: f64,
+    /// The largest distance of a used point.
+    pub max_error_mm: f64,
+    /// Signed distances of the used points: along a plane's normal, outward from a circle or
+    /// cylinder.
+    pub residual_p1_mm: f64,
+    pub residual_p99_mm: f64,
+    pub residual_min_mm: f64,
+    pub residual_max_mm: f64,
+    /// Where the lowest and the highest are.
+    pub min_point: [f64; 3],
+    pub max_point: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plane: Option<CloudFitPlaneResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub circle: Option<CloudFitCircleResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cylinder: Option<CloudFitCylinderResult>,
+    /// The smallest arc about the axis that holds the used points (degrees).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covered_angle_deg: Option<f64>,
+    /// The standard errors the points' scatter gives the radius and the center (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius_std_error_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub center_std_error_mm: Option<f64>,
+    /// How much radial noise moves the radius, 1 for a whole circle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius_noise_factor: Option<f64>,
+    /// hole, pin or unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
+    /// The median distance from a point to its nearest neighbor (mm).
+    pub point_spacing_mm: f64,
+    /// The radius and place of the shape are poorly pinned down: see `warnings`.
+    pub unstable: bool,
+    pub warnings: Vec<String>,
+    /// Whether the points were colored by their distance to the shape.
+    pub colored: bool,
+    /// Filters on the distances shown before, removed with them by `color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filters_removed: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<CloudFitCreated>,
+}
+
 /// Parameters of `pointcloud.trim`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]

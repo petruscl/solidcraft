@@ -449,3 +449,63 @@ fn an_answered_or_lost_run_of_the_mode_is_awaited_no_longer() {
     h.frames(3);
     assert_eq!(crate::plugin_mode::picks(&h.app).1, Vec::<u64>::new());
 }
+
+#[test]
+fn a_mark_past_the_divider_is_cut_at_its_half_like_the_points() {
+    let mut h = harness();
+    open_entry(&mut h.app, 0, 0);
+    h.settle();
+    h.frames(3);
+    assert!(h.app.docs.views.is_tiled());
+    let cloud = h
+        .app
+        .session
+        .doc
+        .point_clouds
+        .iter()
+        .map(|c| c.id)
+        .find(|id| !crate::plugin_cloud_pick::hidden_in_view(&h.app, *id))
+        .unwrap();
+    // The left half of a window twice as wide.
+    let half = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(600.0, 600.0));
+    let proj = crate::viewport::projection(&h.app, half);
+    // One mark inside the half, one on the divider and one past it.
+    let marks = [("1", half.center()), ("2", egui::pos2(half.right() - 2.0, 400.0)), ("3", egui::pos2(half.right() + 100.0, 200.0))];
+    let markers: Vec<_> = marks
+        .iter()
+        .map(|(label, at)| {
+            let (origin, direction) = proj.ray(*at);
+            let p = origin + direction * 100.0;
+            json!({"cloud": cloud, "point": [p.x, p.y, p.z], "label": label})
+        })
+        .collect();
+    crate::plugin_cloud_pick::absorb(&mut h.app, &json!({"ok": true, "result": {"result": {"markers": markers}}}));
+
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 600.0));
+    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+    let mut output = ctx.run_ui(input, |ui| {
+        let painter = ui.ctx().layer_painter(egui::LayerId::background());
+        crate::plugin_cloud_pick::paint(&h.app, &painter, &proj);
+    });
+    output.textures_delta.clear();
+
+    let (mut rings, mut labels) = (Vec::new(), Vec::new());
+    for clipped in &output.shapes {
+        let visible = clipped.clip_rect.intersect(clipped.shape.visual_bounding_rect());
+        if !visible.is_positive() {
+            continue;
+        }
+        assert!(visible.right() <= half.right() + 0.5, "painted over the other half: {:?}", clipped.shape);
+        match &clipped.shape {
+            egui::Shape::Circle(circle) if circle.radius == 5.0 => rings.push(circle.center),
+            egui::Shape::Text(text) => labels.push(text.galley.text().to_string()),
+            _ => {}
+        }
+    }
+    // Two rings of each mark in sight, the one on the divider cut.
+    assert_eq!(rings.iter().filter(|c| c.distance(marks[0].1) < 1.0).count(), 2, "{rings:?}");
+    assert_eq!(rings.iter().filter(|c| c.distance(marks[1].1) < 1.0).count(), 2, "{rings:?}");
+    assert!(rings.iter().all(|c| c.distance(marks[2].1) > 1.0), "{rings:?}");
+    assert!(labels.iter().any(|l| l == "1") && !labels.iter().any(|l| l == "3"), "{labels:?}");
+}

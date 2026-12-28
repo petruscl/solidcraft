@@ -1,6 +1,7 @@
 //! The fit of points to a body's surfaces behind `pointcloud.align_to_body`: point to plane ICP
 //! on the exact closest points, faces and normals. It uses the kernel alone.
 
+use cad_geom::det::DetMath;
 use cad_values::Vec3;
 use solidcraft_kernel::points::ClassifiedPoint;
 use solidcraft_kernel::{Body, BodyDistance, points_classify, points_closest};
@@ -41,7 +42,7 @@ impl Move {
         let mut r = Move::NONE.r;
         if angle > 1e-15 {
             let a = w.map(|c| c / angle);
-            let (s, c) = angle.sin_cos();
+            let (s, c) = angle.det_sin_cos();
             let cross = [[0.0, -a[2], a[1]], [a[2], 0.0, -a[0]], [-a[1], a[0], 0.0]];
             r = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { c } else { 0.0 } + (1.0 - c) * a[i] * a[j] + s * cross[i][j]));
         }
@@ -245,7 +246,7 @@ pub(super) fn fit(
     let n = points.len() as f64;
     let middle = points.iter().fold([0.0; 3], |m, p| [m[0] + p.x / n, m[1] + p.y / n, m[2] + p.z / n]);
     let radius =
-        (points.iter().map(|p| (p.x - middle[0]).powi(2) + (p.y - middle[1]).powi(2) + (p.z - middle[2]).powi(2)).sum::<f64>() / n).sqrt().max(1.0);
+        (points.iter().map(|p| (p.x - middle[0]).det_powi(2) + (p.y - middle[1]).det_powi(2) + (p.z - middle[2]).det_powi(2)).sum::<f64>() / n).sqrt().max(1.0);
 
     let mut total = Move::NONE;
     let mut moved_points = points.to_vec();

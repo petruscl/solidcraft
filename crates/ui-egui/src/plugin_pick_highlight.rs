@@ -71,6 +71,8 @@ pub(crate) fn paint(app: &SolveApp, painter: &Painter, proj: &Proj) {
     if items.is_empty() {
         return;
     }
+    // Cut at this view's rectangle: a half of a split window draws nothing over the other.
+    let painter = &painter.with_clip_rect(proj.rect);
     let hovered = hovered(app, painter.ctx());
     let is_hovered = |item: &Sel| hovered.as_ref().is_some_and(|h| crate::selection::same_item(h, item));
     items.sort_by_key(|item| is_hovered(item));
