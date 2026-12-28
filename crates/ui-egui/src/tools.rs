@@ -20,6 +20,7 @@ pub const REGISTRATIONS: &[solidcraft_ui_intent::form::registration::Definition]
     || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.components", reason: "its pieces are picked in a plugin mode" }),
     || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.denoise", reason: "its options are a plugin dialog or command parameters" }),
     || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.export", reason: "its options are the export card" }),
+    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.fit_feature", reason: "its options are the fit panel a plugin button opens" }),
     || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.merge", reason: "its options are the merge card" }),
     || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.normals", reason: "computes from command parameters" }),
     || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.reorder", reason: "the Browser reorders by dragging its rows" }),

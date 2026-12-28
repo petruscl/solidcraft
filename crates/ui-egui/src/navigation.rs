@@ -749,6 +749,12 @@ pub(crate) fn view_key(app: &mut SolveApp, ctx: &egui::Context, key: egui::Key, 
         crate::viewport::look_at_selection(app);
         return true;
     }
+    // With the point cloud brush on, `+` and `-` size it (held, they repeat); PageUp and PageDown
+    // still zoom.
+    if !ctrl && matches!(key, Key::Plus | Key::Equals | Key::Minus) && crate::plugin_cloud_pick::brush_active(app) {
+        crate::plugin_cloud_tools::step_radius(app, key != Key::Minus);
+        return true;
+    }
     // Keyboard zoom (#717): PageUp/PageDown and +/−, around the view's centre (no cursor anchor —
     // the keyboard does not know where the pointer is). Ctrl belongs to other shortcuts (the
     // Preferences page zooms the UI with Ctrl+Plus/Minus), so plain keys only; OS repeat does

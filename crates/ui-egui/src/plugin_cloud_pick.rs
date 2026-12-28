@@ -300,6 +300,11 @@ pub(crate) fn drawing(app: &SolveApp) -> bool {
     current(app).is_some_and(|p| p.outline.is_some() || p.brush.painting())
 }
 
+/// Whether the brush is on, with its card: `+` and `-` then size it instead of zooming.
+pub(crate) fn brush_active(app: &SolveApp) -> bool {
+    app.tool.is_none() && app.dialog.is_none() && current(app).is_some_and(|p| p.areas == Some("brush"))
+}
+
 /// Bring the Browser (`at[0]`) or the orbit gizmo (`at[1]`) back, or take it off again, for the
 /// mode that hides it.
 pub(crate) fn toggle_hidden(app: &mut SolveApp, at: [bool; 2]) {
@@ -356,6 +361,7 @@ fn frame(app: &mut SolveApp, panes: [(u64, ObjectId); 2]) {
 /// Draws the mode's markers over the view, numbered and colored by pair.
 pub(crate) fn paint(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     paint_selection(app, painter, proj);
+    crate::point_cloud_fit_ui::paint(app, painter, proj);
     let Some(pick) = app.plugin_menu.cloud_pick.as_ref().filter(|p| p.session == app.session.uid) else { return };
     const COLORS: [egui::Color32; 3] =
         [egui::Color32::from_rgb(220, 40, 40), egui::Color32::from_rgb(20, 150, 60), egui::Color32::from_rgb(130, 60, 200)];
@@ -413,6 +419,10 @@ const HIGHLIGHT: usize = 100_000;
 
 /// Draws the selected points of the shown clouds over the view.
 fn paint_selection(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
+    // The distances a fit shows must not be painted over.
+    if crate::point_cloud_fit_ui::shows_distances(app) {
+        return;
+    }
     let step = app.session.cloud_selection.count(&app.session.doc.point_clouds) / HIGHLIGHT + 1;
     let mut mesh = egui::Mesh::default();
     for c in solidcraft_engine::view::shown_point_clouds(&app.session).filter(|c| !hidden_in_view(app, c.id)) {

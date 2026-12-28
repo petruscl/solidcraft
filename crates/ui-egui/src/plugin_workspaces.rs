@@ -500,6 +500,7 @@ fn mode_ribbon(app: &SolveApp, workspace: &Workspace) -> Option<(String, Vec<(St
         name: label.to_owned(),
         icon: icon.to_owned(),
         on,
+        enabled: true,
     };
     built.push((
         tr!(app, "ui.plugin_mode_view").to_owned(),
@@ -525,12 +526,19 @@ struct EntryButton {
     icon: String,
     /// The entry's mode or toggle is on.
     on: bool,
+    enabled: bool,
 }
 
 /// An entry in a narrow group's menu, checked while it is on.
 fn menu_item(button: &EntryButton) -> crate::ui_kit::Item {
     let item = crate::ui_kit::Item::action(&button.id, &button.label, &button.icon);
+    let item = item.on(button.enabled);
     if button.on { item.checked(true) } else { item }
+}
+
+/// Whether the entry's button can be pressed: one that fits a shape needs selected points.
+pub(crate) fn usable(app: &SolveApp, declared: Option<&solidcraft_engine::plugin::Entry>) -> bool {
+    declared.and_then(|declared| declared.cloud_fit()).is_none() || crate::point_cloud_fit_ui::selected(app)
 }
 
 /// The buttons of the entries each group lists.
@@ -548,6 +556,7 @@ fn tab_groups(app: &SolveApp, workspace: &Workspace, groups: &[solidcraft_engine
                         declared.map_or(crate::plugin_images::GENERIC, |declared| crate::plugin_menu::command_icon(&workspace.plugin, declared));
                     let name = if title == workspace.plugin.name { title.clone() } else { format!("{}: {title}", workspace.plugin.name) };
                     EntryButton {
+                        enabled: usable(app, declared),
                         id: format!("{}{}:{entry}", crate::plugin_menu::RIBBON_PREFIX, workspace.plugin.id),
                         entry: entry.clone(),
                         label: title,
@@ -599,7 +608,7 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &W
                             ribbon::ButtonSize { width: 40.0, min_width: 40.0 }
                         },
                         planned: false,
-                        enabled: true,
+                        enabled: b.enabled,
                         pressed: b.on,
                         exit: false,
                         split: None,
@@ -629,7 +638,12 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &W
     let button_of = |id: &str| built.iter().flat_map(|(_, buttons)| buttons).find(|b| b.id == id);
     for drawn in &out.buttons {
         if let Some(button) = built.get(drawn.group).and_then(|(_, buttons)| buttons.get(drawn.index)) {
-            let _ = drawn.response.clone().backing_on_hover_text(&button.name);
+            if button.enabled {
+                let _ = drawn.response.clone().backing_on_hover_text(&button.name);
+            } else {
+                let why = format!("{}: {}", button.name, tr!(app, "ui.point_cloud_fit.select_first"));
+                let _ = drawn.response.clone().backing_on_disabled_hover_text(why);
+            }
         }
     }
     let run = |app: &mut SolveApp, id: &str| {

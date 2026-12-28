@@ -68,9 +68,11 @@ pub(crate) fn start(app: &mut SolveApp, id: &'static str, params: Value, title: 
     let progress = Arc::new(Progress::default());
     let copy = app.session.scratch();
     let commands = vec![(id.to_string(), params.clone())];
-    let writes_a_file = id == "pointcloud.export";
+    // What leaves the design as it is: an export, and a fit that neither creates nor colors.
+    let answers = id == "pointcloud.export"
+        || (id == "pointcloud.fit_feature" && params.get("create").is_none() && params.get("color").is_none());
     let work = move || {
-        if writes_a_file {
+        if answers {
             let mut copy = copy;
             let params = commands.first().map(|c| c.1.clone()).unwrap_or_default();
             Reply::Answered(copy.execute(id, &params).map_err(|e| e.to_string()))
@@ -100,6 +102,8 @@ fn finish(app: &mut SolveApp, mut job: Job, reply: Reply) {
     let done = std::mem::replace(&mut job.done, Box::new(|_, _| {}));
     let (id, params) = (job.id, std::mem::take(&mut job.params));
     let result = match reply {
+        // A fit canceled after it was worked out is canceled all the same.
+        Reply::Answered(_) if canceled && id == "pointcloud.fit_feature" => Err(tr!(app, "ui.point_cloud_fit.canceled").to_string()),
         // Canceled after the work was done, before it was accepted: still nothing changes.
         Reply::Changed(prepared) if canceled => Err(prepared.err().unwrap_or_default()),
         Reply::Changed(prepared) => (*prepared).and_then(|prepared| {
@@ -149,6 +153,10 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let Some(mut job) = app.tree.cloud_job.take() else { return };
     let here = job.session == app.session.uid;
     let merge = job.id == "pointcloud.merge";
+    // A fit is about the design shown: showing another lets it go.
+    if !here && job.id == "pointcloud.fit_feature" {
+        return;
+    }
     let closed = !here && merge && crate::documents::render_owner(app, job.session).is_none();
     if closed {
         app.set_status(tr!(app, "ui.point_cloud_job.merge_closed").to_string(), false);

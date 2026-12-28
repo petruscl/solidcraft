@@ -1925,6 +1925,10 @@ fn open_entry_as(app: &mut SolveApp, p: usize, e: usize, pressed: bool) {
         app.set_status(tr!(app, "ui.plugin_cloud_pieces_wait").to_owned(), true);
         return;
     }
+    if pressed && let Some(kind) = entry.cloud_fit() {
+        crate::point_cloud_fit_ui::open(app, kind);
+        return;
+    }
     if pressed && let Some(command) = entry.host_command() {
         app.start(command);
         return;

@@ -2967,3 +2967,21 @@ fn a_mode_entry_lists_entries_that_have_buttons_and_a_host_command_is_one_of_the
         assert!(parse(&value).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_cloud_fit_button_names_one_of_the_shapes_and_has_no_mode_of_its_own() {
+    let mut value = manifest();
+    for kind in CLOUD_FIT_KINDS {
+        value["runtime"]["entries"] = json!([{"name":"fit","input_schema":{"type":"object", CLOUD_FIT_KEY: kind}}]);
+        assert_eq!(parse(&value).unwrap().runtime.unwrap().entries[0].cloud_fit(), Some(kind));
+    }
+    for bad in [
+        json!({"type":"object", CLOUD_FIT_KEY: "sphere"}),
+        json!({"type":"object", CLOUD_FIT_KEY: true}),
+        json!({"type":"object", CLOUD_FIT_KEY: "plane", CLOUD_PICK_KEY: true}),
+        json!({"type":"object", CLOUD_FIT_KEY: "plane", HOST_COMMAND_KEY: "pointcloud.export"}),
+    ] {
+        value["runtime"]["entries"][0]["input_schema"] = bad.clone();
+        assert!(parse(&value).is_err(), "{bad}");
+    }
+}

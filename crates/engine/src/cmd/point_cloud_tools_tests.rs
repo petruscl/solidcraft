@@ -96,7 +96,8 @@ fn a_property_or_the_filters_become_a_selection_and_the_actions_count_hidden_poi
     let d = dir("property");
     let mut s = Session::default();
     insert(&mut s, &d, "scan", &plate(0.0));
-    assert!(s.execute("pointcloud.select", &json!({"shown": true})).is_err(), "no filter");
+    let refusal = s.execute("pointcloud.select", &json!({"shown": true})).expect_err("no filter").to_string();
+    assert!(refusal.contains("Edit Point Cloud") && refusal.contains("Filter by"), "{refusal}");
     assert!(s.execute("pointcloud.select", &json!({"property": "none", "range": [0, 1]})).is_err());
     assert!(s.execute("pointcloud.select", &json!({"property": "quality"})).is_err());
     assert!(s.execute("pointcloud.select", &json!({"property": "quality", "range": [1, 0]})).is_err());

@@ -173,7 +173,7 @@ fn linearise(points: &[Vec2], centre: Vec2) -> Option<Step> {
     })
 }
 
-fn sampled_span(points: &[Vec2], centre: Vec2) -> Option<f64> {
+pub(crate) fn sampled_span(points: &[Vec2], centre: Vec2) -> Option<f64> {
     let mut angles = Vec::new();
     angles.try_reserve_exact(points.len()).ok()?;
     angles.extend(points.iter().map(|&p| angle_about(centre, p)));

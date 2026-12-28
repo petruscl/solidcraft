@@ -794,6 +794,13 @@ pub const HOST_COMMAND_KEY: &str = "x-solidcraft-host-command";
 /// happens until the user answers it.
 pub const HOST_COMMANDS: [&str; 2] = ["pointcloud.export", "pointcloud.merge"];
 
+/// A button that opens the window's panel fitting a shape to the selected points of the point
+/// clouds; the value is the shape.
+pub const CLOUD_FIT_KEY: &str = "x-solidcraft-cloud-fit";
+
+/// The shapes [`CLOUD_FIT_KEY`] takes.
+pub const CLOUD_FIT_KINDS: [&str; 3] = ["plane", "circle", "cylinder"];
+
 /// What a mode entry declares.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -913,6 +920,13 @@ impl Entry {
     pub fn mode(&self) -> Option<Mode> {
         Mode::deserialize(self.input_schema.get(MODE_KEY)?).ok()
     }
+    /// The shape the window's fit panel opens for with this entry's button
+    /// (`"x-solidcraft-cloud-fit"`).
+    pub fn cloud_fit(&self) -> Option<&'static str> {
+        let wanted = self.input_schema.get(CLOUD_FIT_KEY)?.as_str()?;
+        CLOUD_FIT_KINDS.into_iter().find(|kind| *kind == wanted)
+    }
+
     /// The app command this entry's button runs (`"x-solidcraft-host-command"`).
     pub fn host_command(&self) -> Option<&'static str> {
         let wanted = self.input_schema.get(HOST_COMMAND_KEY)?.as_str()?;
@@ -1317,8 +1331,15 @@ impl RuntimeManifest {
                     format!("must be one of {}, on a command entry with a button and no mode of its own", HOST_COMMANDS.join(", ")),
                 ));
             }
+            let fits = entry.input_schema.get(CLOUD_FIT_KEY).is_some();
+            if fits && (entry.cloud_fit().is_none() || !button || takes_viewport || entry.input_schema.get(HOST_COMMAND_KEY).is_some()) {
+                return Err(invalid(
+                    format!("{field}.{CLOUD_FIT_KEY}"),
+                    format!("must be one of {}, on a command entry with a button and no mode of its own", CLOUD_FIT_KINDS.join(", ")),
+                ));
+            }
             if entry.input_schema.get(MODE_KEY).is_some() {
-                let other = takes_viewport || entry.input_schema.get(HOST_COMMAND_KEY).is_some();
+                let other = takes_viewport || fits || entry.input_schema.get(HOST_COMMAND_KEY).is_some();
                 self.validate_mode(entry, button && !other, &format!("{field}.{MODE_KEY}"))?;
             }
             layout::validate(&entry.input_schema, &field)?;
