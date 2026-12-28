@@ -4,8 +4,8 @@ use serde_json::json;
 use solidcraft_engine::Sel;
 
 use crate::dialogs::{Dialog, Kind};
-use crate::selection::SelInput;
 use crate::scenario::Harness;
+use crate::selection::SelInput;
 
 fn picker(items: Vec<Sel>) -> Dialog {
     let mut input = SelInput::new("Faces", crate::selection::FACES | crate::selection::BODIES, true);

@@ -218,7 +218,10 @@ pub(crate) fn toggle(app: &mut SolveApp, plugin: &Listed, entry: &Entry) {
         split: None,
         tinted: None,
         takes_sides: entry.input_schema["properties"]["sides"].is_object(),
-        escape: entry.input_schema["x-solidcraft-cloud-escape"].as_str().filter(|name| plugin.entries.iter().any(|e| e.name == *name)).map(str::to_owned),
+        escape: entry.input_schema["x-solidcraft-cloud-escape"]
+            .as_str()
+            .filter(|name| plugin.entries.iter().any(|e| e.name == *name))
+            .map(str::to_owned),
         areas,
         outline: None,
         hide_browser: points,
@@ -412,7 +415,13 @@ pub(crate) fn paint(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
         painter.circle_stroke(at, 5.0, egui::Stroke::new(2.0, *color));
         painter.line_segment([at + egui::vec2(4.0, -4.0), tag], egui::Stroke::new(1.5, *color));
         painter.circle(tag, 9.0, *color, egui::Stroke::new(1.5, egui::Color32::WHITE));
-        painter.text(tag, egui::Align2::CENTER_CENTER, &marker.label, egui::FontId::proportional(solidcraft_theme::Tokens::get().font_small), egui::Color32::WHITE);
+        painter.text(
+            tag,
+            egui::Align2::CENTER_CENTER,
+            &marker.label,
+            egui::FontId::proportional(solidcraft_theme::Tokens::get().font_small),
+            egui::Color32::WHITE,
+        );
     }
 }
 
@@ -520,7 +529,13 @@ fn left_half(app: &SolveApp, pick: &CloudPick) -> bool {
 fn paint_split(app: &SolveApp, painter: &egui::Painter, proj: &Proj, pick: &CloudPick) {
     let tag = |frame: egui::Rect, fill: egui::Color32, text: &str| {
         painter.rect_filled(frame, 4.0, fill);
-        painter.text(frame.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(solidcraft_theme::Tokens::get().font_small), egui::Color32::WHITE);
+        painter.text(
+            frame.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(solidcraft_theme::Tokens::get().font_small),
+            egui::Color32::WHITE,
+        );
     };
     if let Some(split) = &pick.split {
         let view = app.viewport.compass_view.unwrap_or_else(|| app.docs.views.active().id);
@@ -1030,7 +1045,10 @@ pub(crate) fn preview_transform(app: &SolveApp, cloud: ObjectId) -> Option<Mat> 
 /// Follows a left drag while a move entry's mode is on; `free` is false while the view is being
 /// navigated. Returns whether the mode is on, so the view starts no box selection.
 pub(crate) fn drag(app: &mut SolveApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Response, free: bool) -> bool {
-    if app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.pieces.is_some() && p.session == app.session.uid) && app.tool.is_none() && app.dialog.is_none() {
+    if app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.pieces.is_some() && p.session == app.session.uid)
+        && app.tool.is_none()
+        && app.dialog.is_none()
+    {
         return true;
     }
     if app.plugin_menu.cloud_pick.as_ref().is_some_and(|p| p.areas == Some("brush") && p.session == app.session.uid)

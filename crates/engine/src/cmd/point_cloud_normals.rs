@@ -347,9 +347,8 @@ fn compute(c: &PointCloud, radius: Option<f64>, orient: bool) -> Result<Computed
     if orient {
         // Links both ways: a point may be another's neighbour without having it for one.
         let mut starts = vec![0usize; n + 1];
-        let pairs = || {
-            links.chunks(LINKS).enumerate().flat_map(move |(i, row)| row.iter().filter(|j| **j != u32::MAX).map(move |j| (i, *j as usize)))
-        };
+        let pairs =
+            || links.chunks(LINKS).enumerate().flat_map(move |(i, row)| row.iter().filter(|j| **j != u32::MAX).map(move |j| (i, *j as usize)));
         for (i, j) in pairs().filter(|(i, j)| has(*i) && has(*j)) {
             for k in [i, j] {
                 if let Some(s) = starts.get_mut(k + 1) {
@@ -411,7 +410,8 @@ fn compute(c: &PointCloud, radius: Option<f64>, orient: bool) -> Result<Computed
                 }
             }
             let count = group.len().max(1) as f64;
-            let middle = group.iter().filter_map(|&i| points.get(i)).fold([0.0; 3], |m, p| [m[0] + p[0] / count, m[1] + p[1] / count, m[2] + p[2] / count]);
+            let middle =
+                group.iter().filter_map(|&i| points.get(i)).fold([0.0; 3], |m, p| [m[0] + p[0] / count, m[1] + p[1] / count, m[2] + p[2] / count]);
             let (mut outward, mut scale, mut up) = (0.0, 0.0, 0.0);
             for &i in &group {
                 let (Some(p), Some(v)) = (points.get(i), normals.get(i)) else { continue };
@@ -459,7 +459,9 @@ pub(super) fn normals(s: &mut Session, p: &Value) -> Result<Value> {
     let wanted = p.get("clouds").and_then(Value::as_array).filter(|a| !a.is_empty()).ok_or_else(|| bad(CMD, "`clouds` must name at least one"))?;
     let radius = match p.get("radius") {
         None | Some(Value::Null) => None,
-        Some(v) => Some(v.as_f64().filter(|r| r.is_finite() && *r > 0.0 && *r <= 1e6).ok_or_else(|| bad(CMD, "`radius` must be a positive length in mm"))?),
+        Some(v) => {
+            Some(v.as_f64().filter(|r| r.is_finite() && *r > 0.0 && *r <= 1e6).ok_or_else(|| bad(CMD, "`radius` must be a positive length in mm"))?)
+        }
     };
     let recompute = bool_(p, "recompute").unwrap_or(false);
     let orient = bool_(p, "orient").unwrap_or(true);
@@ -545,7 +547,8 @@ pub(super) fn normals(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
-    serde_json::to_value(PointCloudNormalsResult { clouds: report, warnings, param_warnings: Vec::new() }).map_err(|e| EngineError::Other(e.to_string()))
+    serde_json::to_value(PointCloudNormalsResult { clouds: report, warnings, param_warnings: Vec::new() })
+        .map_err(|e| EngineError::Other(e.to_string()))
 }
 
 #[cfg(test)]

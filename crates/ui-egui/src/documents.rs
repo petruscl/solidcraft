@@ -558,7 +558,12 @@ impl Documents {
 
     /// Whether a close, busy-assistant close, quit, batch-close, or grouped-save prompt is active.
     pub(crate) fn save_prompt_busy(&self) -> bool {
-        self.quit_over_work || self.closing.is_some() || self.closing_busy.is_some() || self.quitting.is_some() || self.batch.is_some() || self.group.is_some()
+        self.quit_over_work
+            || self.closing.is_some()
+            || self.closing_busy.is_some()
+            || self.quitting.is_some()
+            || self.batch.is_some()
+            || self.group.is_some()
     }
 
     pub(crate) fn background_mut(&mut self) -> impl Iterator<Item = &mut DocSlot> {

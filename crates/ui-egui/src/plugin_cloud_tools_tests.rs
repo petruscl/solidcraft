@@ -129,7 +129,9 @@ fn the_pieces_panel_runs_the_entry_with_what_it_shows_one_run_at_a_time() {
     assert_eq!((pieces.gap, pieces.found), (Some(2.5), Some((4, 0))));
     let cloud = h.app.session.doc.point_clouds[0].id;
     let session = &h.app.session;
-    let click = |pieces: &mut crate::plugin_cloud_tools::Pieces, index, add| pieces.click(&session.doc.point_clouds[0], &session.cloud_selection, index, add, false);
+    let click = |pieces: &mut crate::plugin_cloud_tools::Pieces, index, add| {
+        pieces.click(&session.doc.point_clouds[0], &session.cloud_selection, index, add, false)
+    };
     click(&mut pieces, 7, false);
     click(&mut pieces, 9, true);
     let params = pieces.params(&h.app)["pieces"].clone();

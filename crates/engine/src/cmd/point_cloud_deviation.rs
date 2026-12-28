@@ -11,8 +11,7 @@ use cad_values::Vec3;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use solidcraft_doc::point_cloud::{
-    ColorBy, Column, DEVIATION, DEVIATION_COLORS, DEVIATION_STATE, Deviation, Filter, Floats, Keep, On, PointCloud, VIEW_FILTERS,
-    deviation_names,
+    ColorBy, Column, DEVIATION, DEVIATION_COLORS, DEVIATION_STATE, Deviation, Filter, Floats, Keep, On, PointCloud, VIEW_FILTERS, deviation_names,
 };
 use solidcraft_kernel::points::ClassifiedPoint;
 use solidcraft_kernel::{BodyDistance, Members, PointClass};

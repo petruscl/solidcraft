@@ -5,8 +5,8 @@ use crate::vector::{add, cross, dot, length, length_and_unit, length_squared, sc
 
 mod fit;
 
-pub use fit::{CylinderFit, fit_along};
 pub(crate) use fit::sampled_span;
+pub use fit::{CylinderFit, fit_along};
 
 /// Whether a plane is transverse to the unit cylinder axis. Its two in-plane directions
 /// then have no axial extent, so a profile cannot be laid out on the wall. The plane's

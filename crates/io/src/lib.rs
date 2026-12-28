@@ -168,7 +168,9 @@ pub use point_cloud::MAX_POINT_CLOUD_BYTES;
 pub use point_cloud::is_ply_path;
 pub use point_cloud::is_point_cloud_path;
 pub use point_cloud::read_point_cloud;
-pub use point_cloud_write::{CloudData, CloudFormat, STEP_POINTS, Step, write_ply_text, write_ply_text_in_steps, write_point_cloud, write_point_cloud_in_steps};
+pub use point_cloud_write::{
+    CloudData, CloudFormat, STEP_POINTS, Step, write_ply_text, write_ply_text_in_steps, write_point_cloud, write_point_cloud_in_steps,
+};
 mod polygon;
 pub mod processes;
 pub mod safe_write;

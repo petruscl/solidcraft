@@ -183,11 +183,7 @@ pub(super) fn front_masks(view: &[f64; 16], occluders: &[&PointCloud]) -> HashMa
 /// in front of the other clouds.
 pub(super) fn takeable(c: &PointCloud, front: Option<&HashMap<ObjectId, Vec<bool>>>) -> Vec<bool> {
     let shows = front.and_then(|f| f.get(&c.id));
-    kept(c)
-        .into_iter()
-        .enumerate()
-        .map(|(k, p)| p.is_some() && shows.is_none_or(|f| f.get(k).copied().unwrap_or(false)))
-        .collect()
+    kept(c).into_iter().enumerate().map(|(k, p)| p.is_some() && shows.is_none_or(|f| f.get(k).copied().unwrap_or(false))).collect()
 }
 
 /// Combines `within`, one per point of each target, with what was picked. A replacement drops

@@ -91,7 +91,8 @@ pub(crate) fn holds(app: &SolveApp, req: &ControlRequest) -> bool {
 /// Takes the rebuild for a run waiting on it, without waiting for the window to be idle, and says
 /// that the run waits while it is not ready.
 pub(crate) fn settle(app: &mut SolveApp, ctx: &egui::Context) {
-    let waiting: Vec<u64> = [app.control_held.front(), app.chat_jobs.held.front()].into_iter().flatten().filter(|r| is_plugin_run(r)).map(|r| r.serial).collect();
+    let waiting: Vec<u64> =
+        [app.control_held.front(), app.chat_jobs.held.front()].into_iter().flatten().filter(|r| is_plugin_run(r)).map(|r| r.serial).collect();
     if waiting.is_empty() || !pending(app) {
         return;
     }

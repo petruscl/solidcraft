@@ -98,9 +98,10 @@ fn too_large() -> IoError {
 }
 
 pub(crate) fn write_e57(clouds: &[CloudData], step: Step) -> Result<Vec<u8>> {
-    let seed = clouds.iter().flat_map(|c| c.positions.iter().take(1000).flatten()).fold(clouds.len() as u64, |h, v| {
-        h.wrapping_mul(0x100_0000_01B3) ^ v.to_bits()
-    });
+    let seed = clouds
+        .iter()
+        .flat_map(|c| c.positions.iter().take(1000).flatten())
+        .fold(clouds.len() as u64, |h, v| h.wrapping_mul(0x100_0000_01B3) ^ v.to_bits());
     let mut l = vec![0u8; HEADER];
     let mut xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<e57Root type=\"Structure\" xmlns=\"http://www.astm.org/COMMIT/E57/2010-e57-v1.0\" \

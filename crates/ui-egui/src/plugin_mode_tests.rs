@@ -457,15 +457,7 @@ fn a_mark_past_the_divider_is_cut_at_its_half_like_the_points() {
     h.settle();
     h.frames(3);
     assert!(h.app.docs.views.is_tiled());
-    let cloud = h
-        .app
-        .session
-        .doc
-        .point_clouds
-        .iter()
-        .map(|c| c.id)
-        .find(|id| !crate::plugin_cloud_pick::hidden_in_view(&h.app, *id))
-        .unwrap();
+    let cloud = h.app.session.doc.point_clouds.iter().map(|c| c.id).find(|id| !crate::plugin_cloud_pick::hidden_in_view(&h.app, *id)).unwrap();
     // The left half of a window twice as wide.
     let half = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(600.0, 600.0));
     let proj = crate::viewport::projection(&h.app, half);

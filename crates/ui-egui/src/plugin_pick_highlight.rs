@@ -2,8 +2,8 @@
 //! command's picks are, and outlined over the model and whatever is drawn on it, until the field
 //! drops the item or the form closes. The design's selection and appearance are not touched.
 
-use egui::{Painter, Stroke};
 use cad_values::Vec3;
+use egui::{Painter, Stroke};
 use solidcraft_engine::Sel;
 
 use crate::SolveApp;
@@ -43,7 +43,9 @@ pub(crate) fn hover(ctx: &egui::Context, item: &Sel) {
 }
 
 fn hovered(app: &SolveApp, ctx: &egui::Context) -> Option<Sel> {
-    if let Some((_, item)) = app.dialog.as_ref().filter(|d| matches!(d.kind, crate::dialogs::Kind::PluginPick { .. })).and_then(|d| d.list_hover.as_ref()) {
+    if let Some((_, item)) =
+        app.dialog.as_ref().filter(|d| matches!(d.kind, crate::dialogs::Kind::PluginPick { .. })).and_then(|d| d.list_hover.as_ref())
+    {
         return Some(item.clone());
     }
     let (frame, item) = ctx.data(|data| data.get_temp::<(u64, Sel)>(hover_id()))?;

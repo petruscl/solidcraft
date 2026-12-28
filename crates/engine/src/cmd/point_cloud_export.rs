@@ -204,69 +204,69 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let total = 2 * count(&clouds);
     let mut before = 0;
     let mut write = || -> Result<()> {
-    for path in &paths {
-        let these: Vec<&PointCloud> = match clouds.get(files.len()).filter(|_| separate) {
-            Some(cloud) => vec![cloud],
-            None => clouds.clone(),
-        };
-        let points_here = count(&these);
-        let mut at = |done: usize| -> Result<()> {
-            #[cfg(test)]
-            tests::reached(before + done, total);
-            canceled()?;
-            solidcraft_doc::progress::item(Some((path, before + done, total)));
-            Ok(())
-        };
-        at(0)?;
-        let mut one_data = |c: &PointCloud, from: usize, at: &mut dyn FnMut(usize) -> Result<()>| -> Result<CloudData> {
-            let (one, discarded) = data(c, scale, &mut |i| at(from + i))?;
-            lost.extend(discarded);
-            Ok(one)
-        };
-        let parts = if format == CloudFormat::E57 {
-            let mut from = 0;
-            let mut parts = Vec::new();
-            for c in &these {
-                parts.push(one_data(c, from, &mut at)?);
-                from += c.len();
+        for path in &paths {
+            let these: Vec<&PointCloud> = match clouds.get(files.len()).filter(|_| separate) {
+                Some(cloud) => vec![cloud],
+                None => clouds.clone(),
+            };
+            let points_here = count(&these);
+            let mut at = |done: usize| -> Result<()> {
+                #[cfg(test)]
+                tests::reached(before + done, total);
+                canceled()?;
+                solidcraft_doc::progress::item(Some((path, before + done, total)));
+                Ok(())
+            };
+            at(0)?;
+            let mut one_data = |c: &PointCloud, from: usize, at: &mut dyn FnMut(usize) -> Result<()>| -> Result<CloudData> {
+                let (one, discarded) = data(c, scale, &mut |i| at(from + i))?;
+                lost.extend(discarded);
+                Ok(one)
+            };
+            let parts = if format == CloudFormat::E57 {
+                let mut from = 0;
+                let mut parts = Vec::new();
+                for c in &these {
+                    parts.push(one_data(c, from, &mut at)?);
+                    from += c.len();
+                }
+                parts
+            } else if let [one] = these.as_slice() {
+                vec![one_data(one, 0, &mut at)?]
+            } else {
+                vec![joined(&these, scale, &mut lost, &mut at)?]
+            };
+            let points = parts.iter().map(|c| c.positions.len()).sum();
+            if points == 0 {
+                return Err(bad(CMD, "no point is shown"));
             }
-            parts
-        } else if let [one] = these.as_slice() {
-            vec![one_data(one, 0, &mut at)?]
-        } else {
-            vec![joined(&these, scale, &mut lost, &mut at)?]
-        };
-        let points = parts.iter().map(|c| c.positions.len()).sum();
-        if points == 0 {
-            return Err(bad(CMD, "no point is shown"));
-        }
-        let mut step = |done: usize| at(points_here + done).map_err(|e| IoError::Invalid(e.to_string()));
-        let written = match parts.as_slice() {
-            [one] if text => solidcraft_io::write_ply_text_in_steps(one, &mut step).map(|bytes| (bytes, Vec::new())),
-            _ => solidcraft_io::write_point_cloud_in_steps(&parts, format, &mut step),
-        };
-        // A writer a cancel stopped says only that it was canceled.
-        canceled()?;
-        let (bytes, not_stored) = written.map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
-        lost.extend(not_stored);
-        at(2 * points_here)?;
-        // The last chance: a file is either written whole or not at all.
-        canceled()?;
-        let written = if overwrite {
-            solidcraft_io::write_atomic(Path::new(path), &bytes, false)
-        } else {
-            // Refuses a file that appeared since the check above.
-            solidcraft_io::safe_write::create_atomic(Path::new(path), &bytes)
-        };
-        if let Err(e) = written {
-            // Canceled while it reached the disk: the writer took its temporary file away.
+            let mut step = |done: usize| at(points_here + done).map_err(|e| IoError::Invalid(e.to_string()));
+            let written = match parts.as_slice() {
+                [one] if text => solidcraft_io::write_ply_text_in_steps(one, &mut step).map(|bytes| (bytes, Vec::new())),
+                _ => solidcraft_io::write_point_cloud_in_steps(&parts, format, &mut step),
+            };
+            // A writer a cancel stopped says only that it was canceled.
             canceled()?;
-            return Err(EngineError::Other(format!("{path}: {e}")));
+            let (bytes, not_stored) = written.map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            lost.extend(not_stored);
+            at(2 * points_here)?;
+            // The last chance: a file is either written whole or not at all.
+            canceled()?;
+            let written = if overwrite {
+                solidcraft_io::write_atomic(Path::new(path), &bytes, false)
+            } else {
+                // Refuses a file that appeared since the check above.
+                solidcraft_io::safe_write::create_atomic(Path::new(path), &bytes)
+            };
+            if let Err(e) = written {
+                // Canceled while it reached the disk: the writer took its temporary file away.
+                canceled()?;
+                return Err(EngineError::Other(format!("{path}: {e}")));
+            }
+            before += 2 * points_here;
+            files.push(PointCloudExportedFile { path: path.clone(), clouds: these.iter().map(|c| c.name.clone()).collect(), points });
         }
-        before += 2 * points_here;
-        files.push(PointCloudExportedFile { path: path.clone(), clouds: these.iter().map(|c| c.name.clone()).collect(), points });
-    }
-    Ok(())
+        Ok(())
     };
     if let Err(error) = write() {
         // A file is written whole or not at all; the ones finished before this one stay.

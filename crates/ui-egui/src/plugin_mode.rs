@@ -188,7 +188,12 @@ pub(crate) fn leave_document(app: &mut SolveApp) {
 /// Cancels the mode on Esc, unless a tool, a dialog or an outline being drawn takes it first.
 /// Only [`crate::toolbar::shortcuts`] calls it, after what else may own the key.
 pub(crate) fn cancel_on_escape(app: &mut SolveApp, ctx: &egui::Context) -> bool {
-    if current(app).is_none() || crate::plugin_cloud_pick::drawing(app) || app.tool.is_some() || app.dialog.is_some() || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if current(app).is_none()
+        || crate::plugin_cloud_pick::drawing(app)
+        || app.tool.is_some()
+        || app.dialog.is_some()
+        || !ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    {
         return false;
     }
     end(app, End::Cancel);

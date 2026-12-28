@@ -227,10 +227,8 @@ pub(super) fn pieces(points: &[P], gap: f64) -> Result<(Vec<u32>, Vec<usize>)> {
         }
     }
     // The cells within two of a cell that come after it: each pair is looked at once.
-    let around: Vec<[i64; 3]> = (-2..=2)
-        .flat_map(|x| (-2..=2).flat_map(move |y| (-2..=2).map(move |z| [x, y, z])))
-        .filter(|o| *o > [0, 0, 0])
-        .collect();
+    let around: Vec<[i64; 3]> =
+        (-2..=2).flat_map(|x| (-2..=2).flat_map(move |y| (-2..=2).map(move |z| [x, y, z]))).filter(|o| *o > [0, 0, 0]).collect();
     let limit = gap * gap;
     let mut keys: Vec<&[i64; 3]> = cells.keys().collect();
     keys.sort_unstable();
@@ -320,7 +318,8 @@ fn take_of(p: &Value) -> Result<(Take, bool)> {
     let seed = given("seed").map(seed_of).transpose()?;
     let seeds = given("seeds")
         .map(|v| {
-            let list = v.as_array().filter(|l| l.len() <= MOST_SEEDS).ok_or_else(|| bad(CMD, format!("`seeds` must be a list of up to {MOST_SEEDS}")))?;
+            let list =
+                v.as_array().filter(|l| l.len() <= MOST_SEEDS).ok_or_else(|| bad(CMD, format!("`seeds` must be a list of up to {MOST_SEEDS}")))?;
             list.iter().map(|v| Ok((seed_of(v)?, op_of(&v["op"], Op::Add)?))).collect::<Result<Vec<_>>>()
         })
         .transpose()?;
@@ -376,7 +375,9 @@ pub(super) fn components(s: &mut Session, p: &Value) -> Result<Value> {
     let suggested = spacings.last().map_or(1.0, |v| v * SPACINGS);
     let gap = match p.get("gap") {
         None | Some(Value::Null) => suggested,
-        Some(v) => v.as_f64().filter(|g| g.is_finite() && (1e-4..=1e6).contains(g)).ok_or_else(|| bad(CMD, "`gap` must be from 0.0001 to 1000000 mm"))?,
+        Some(v) => {
+            v.as_f64().filter(|g| g.is_finite() && (1e-4..=1e6).contains(g)).ok_or_else(|| bad(CMD, "`gap` must be from 0.0001 to 1000000 mm"))?
+        }
     };
     let mut splits = Vec::new();
     let mut listed = Vec::new();
@@ -512,9 +513,8 @@ mod tests {
     #[test]
     fn pieces_are_those_of_comparing_every_pair_however_full_the_cells() {
         // Clumps dense enough for several chunks to a cell.
-        let points: Vec<P> = (0..3000)
-            .map(|i| std::array::from_fn(|k| (i % 7) as f64 * 3.1 * f64::from(u8::from(k == i % 3)) + random(i * 3 + k) * 2.0))
-            .collect();
+        let points: Vec<P> =
+            (0..3000).map(|i| std::array::from_fn(|k| (i % 7) as f64 * 3.1 * f64::from(u8::from(k == i % 3)) + random(i * 3 + k) * 2.0)).collect();
         for gap in [0.05, 0.2, 0.9, 4.0] {
             let mut parent: Vec<u32> = (0..points.len() as u32).collect();
             for i in 0..points.len() {

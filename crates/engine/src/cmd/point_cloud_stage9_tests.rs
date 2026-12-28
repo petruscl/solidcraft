@@ -54,7 +54,9 @@ fn erase_keep_and_split_leave_every_property_of_the_points_that_stay() {
     let mut s = Session::default();
     s.execute("pointcloud.insert", &json!({"path": scan(&d, "scan.ply")})).unwrap();
     let all = rows(&s.doc.point_clouds[0]);
-    for (action, expected) in [("erase", vec![all[3..].to_vec()]), ("keep", vec![all[..3].to_vec()]), ("split", vec![all[3..].to_vec(), all[..3].to_vec()])] {
+    for (action, expected) in
+        [("erase", vec![all[3..].to_vec()]), ("keep", vec![all[..3].to_vec()]), ("split", vec![all[3..].to_vec(), all[..3].to_vec()])]
+    {
         select_first_three(&mut s);
         s.execute("pointcloud.apply_selection", &json!({"action": action})).unwrap();
         assert_eq!(s.doc.point_clouds.iter().map(rows).collect::<Vec<_>>(), expected, "{action}");
@@ -86,7 +88,8 @@ fn an_insert_says_what_the_file_lacks_and_a_bad_file_changes_nothing() {
     assert_eq!(out["missing"], json!(["normals", "colors"]), "{out}");
     let before = (s.doc.clone(), s.undo.len());
     let cut = d.join("cut.ply");
-    std::fs::write(&cut, "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n").unwrap();
+    std::fs::write(&cut, "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n")
+        .unwrap();
     let text = d.join("text.xyz");
     std::fs::write(&text, "not a number at all\n").unwrap();
     for bad in [cut, text, d.join("absent.ply")] {

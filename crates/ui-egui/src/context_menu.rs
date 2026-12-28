@@ -3930,9 +3930,7 @@ pub fn start_rename(app: &mut SolveApp, what: RenameWhat, at: Pos2) {
         RenameWhat::Selection(v) => v.clone(),
         RenameWhat::SavedSection(s) => s.clone(),
         RenameWhat::PointCloud(c) => doc.point_clouds.iter().find(|x| x.id == *c).map(|x| x.name.clone()).unwrap_or_default(),
-        RenameWhat::PointClouds(list) => {
-            doc.point_clouds.iter().find(|x| list.first() == Some(&x.id)).map(|x| x.name.clone()).unwrap_or_default()
-        }
+        RenameWhat::PointClouds(list) => doc.point_clouds.iter().find(|x| list.first() == Some(&x.id)).map(|x| x.name.clone()).unwrap_or_default(),
         RenameWhat::Joint(j) => doc.assembly.joints.iter().find(|x| x.id == *j).map(|x| x.name.clone()).unwrap_or_default(),
     };
     app.menu.rename = Some(Rename { what, text, at, focused: false, inline: false, inline_id: None, session: app.session.uid });

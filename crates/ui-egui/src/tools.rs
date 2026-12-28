@@ -14,24 +14,109 @@ use crate::viewport::{Hit, Proj, pick_for_tool as pick, sketch_point_at};
 /// Every command added after the viewport inventory needs a checked form
 /// definition for its modes or a reason why it never starts a tool.
 pub const REGISTRATIONS: &[solidcraft_ui_intent::form::registration::Definition] = &[
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.align_to_body", reason: "its options are a plugin dialog or command parameters" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.apply_selection", reason: "acts on the points already selected" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.color_deviation", reason: "its options are a plugin dialog or command parameters" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.components", reason: "its pieces are picked in a plugin mode" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.denoise", reason: "its options are a plugin dialog or command parameters" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.export", reason: "its options are the export card" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.fit_feature", reason: "its options are the fit panel a plugin button opens" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.merge", reason: "its options are the merge card" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.normals", reason: "computes from command parameters" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.reorder", reason: "the Browser reorders by dragging its rows" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.restore", reason: "restores a checkpoint given by a parameter" }),
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.align_to_body",
+            reason: "its options are a plugin dialog or command parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.apply_selection",
+            reason: "acts on the points already selected",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.color_deviation",
+            reason: "its options are a plugin dialog or command parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.components",
+            reason: "its pieces are picked in a plugin mode",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.denoise",
+            reason: "its options are a plugin dialog or command parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.export",
+            reason: "its options are the export card",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.fit_feature",
+            reason: "its options are the fit panel a plugin button opens",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.merge",
+            reason: "its options are the merge card",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.normals",
+            reason: "computes from command parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.reorder",
+            reason: "the Browser reorders by dragging its rows",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.restore",
+            reason: "restores a checkpoint given by a parameter",
+        })
+    },
     || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.sample", reason: "only reads points" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.select", reason: "its areas are drawn in a plugin mode" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "pointcloud.trim", reason: "acts on command parameters" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "ui.workspace.design", reason: "switches the workspace" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "ui.workspace.drawing", reason: "switches the workspace" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "ui.workspace.render", reason: "switches the workspace" }),
-    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "ui.workspace_selector", reason: "opens the workspace switcher menu" }),
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.select",
+            reason: "its areas are drawn in a plugin mode",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "pointcloud.trim",
+            reason: "acts on command parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "ui.workspace.design",
+            reason: "switches the workspace",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "ui.workspace.drawing",
+            reason: "switches the workspace",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "ui.workspace.render",
+            reason: "switches the workspace",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "ui.workspace_selector",
+            reason: "opens the workspace switcher menu",
+        })
+    },
     || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "assembly.clash_review.list", reason: "lists records" }),
     || {
         Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {

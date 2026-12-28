@@ -36,10 +36,8 @@ fn insert(s: &mut Session, name: &str, rows: &[String], properties: &[&str], up:
 
 /// A sphere with its outward normals as a file has them.
 fn ball(s: &mut Session, name: &str, up: &str) -> u64 {
-    let rows: Vec<String> = sphere(3000)
-        .iter()
-        .map(|p| format!("{} {} {} {} {} {}", p[0], p[1], p[2], p[0] / 20.0, p[1] / 20.0, p[2] / 20.0))
-        .collect();
+    let rows: Vec<String> =
+        sphere(3000).iter().map(|p| format!("{} {} {} {} {} {}", p[0], p[1], p[2], p[0] / 20.0, p[1] / 20.0, p[2] / 20.0)).collect();
     insert(s, name, &rows, &["nx", "ny", "nz"], up)
 }
 
@@ -132,7 +130,14 @@ fn normals_left_behind_by_an_earlier_version_are_corrected_wherever_they_are_wri
     let path = std::env::temp_dir().join(format!("stale-{}.xyz", std::process::id()));
     let out = s.execute("pointcloud.export", &json!({"path": path, "clouds": [old]})).unwrap();
     assert_eq!(out["warnings"].as_array().map(Vec::len), Some(1), "{out}");
-    let first: Vec<f64> = std::fs::read_to_string(&path).unwrap().lines().find(|l| !l.starts_with('/') && !l.starts_with('#')).unwrap().split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    let first: Vec<f64> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .find(|l| !l.starts_with('/') && !l.starts_with('#'))
+        .unwrap()
+        .split_whitespace()
+        .filter_map(|v| v.parse().ok())
+        .collect();
     std::fs::remove_file(&path).unwrap();
     let c = cloud(&s, new);
     let n = c.world_normal(0).unwrap();

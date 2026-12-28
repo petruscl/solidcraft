@@ -26,7 +26,9 @@ mod features;
 mod point_clouds;
 pub use point_clouds::CloudPanel;
 pub(crate) use point_clouds::point_cloud_tracks;
-pub(crate) use point_clouds::{act_on as act_on_point_clouds, merge_undo as merge_cloud_undo, picked as picked_point_clouds, rename_all as rename_point_clouds};
+pub(crate) use point_clouds::{
+    act_on as act_on_point_clouds, merge_undo as merge_cloud_undo, picked as picked_point_clouds, rename_all as rename_point_clouds,
+};
 
 /// Find for a feature shows the whole tree, so it ends a search (#1413).
 pub(crate) fn reveal_feature(app: &mut SolveApp, id: u64, body: &str) {
@@ -351,7 +353,12 @@ pub(crate) fn forget_cloud_picks(app: &mut SolveApp) {
 
 fn close_cloud_rename(app: &mut SolveApp) {
     app.tree.cloud_rename_inline = false;
-    if app.menu.rename.as_ref().is_some_and(|r| matches!(r.what, crate::context_menu::RenameWhat::PointCloud(_) | crate::context_menu::RenameWhat::PointClouds(_))) {
+    if app
+        .menu
+        .rename
+        .as_ref()
+        .is_some_and(|r| matches!(r.what, crate::context_menu::RenameWhat::PointCloud(_) | crate::context_menu::RenameWhat::PointClouds(_)))
+    {
         app.menu.rename = None;
     }
 }

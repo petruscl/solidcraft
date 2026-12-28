@@ -670,9 +670,7 @@ fn runs_everywhere(id: &str) -> bool {
 /// everywhere: a model command's key pressed in a sketch (E, F) runs nothing, nor a sketch
 /// tool's in the model.
 pub fn command_for(app: &SolveApp, key: &str) -> Option<&'static str> {
-    command_here(app, key, |id| {
-        crate::workspace_keys::find(id).is_some_and(|c| crate::render_workspace::interactive_command_info(app, c).enabled)
-    })
+    command_here(app, key, |id| crate::workspace_keys::find(id).is_some_and(|c| crate::render_workspace::interactive_command_info(app, c).enabled))
 }
 
 /// [`command_for`] with `may_run` saying which commands may run: the key's command where the view

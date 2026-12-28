@@ -1308,7 +1308,12 @@ impl RuntimeManifest {
                     return Err(invalid(format!("{field}.{key}"), "must be true, on a command entry with a button and no dialog hook"));
                 }
             }
-            if [entry.picks_cloud_points(), entry.drags_clouds(), entry.takes_cloud_area(), entry.takes_cloud_pieces()].into_iter().filter(|taken| *taken).count() > 1 {
+            if [entry.picks_cloud_points(), entry.drags_clouds(), entry.takes_cloud_area(), entry.takes_cloud_pieces()]
+                .into_iter()
+                .filter(|taken| *taken)
+                .count()
+                > 1
+            {
                 return Err(invalid(format!("{field}.{CLOUD_DRAG_KEY}"), "an entry takes one of picks, drags, areas and pieces"));
             }
             if let Some(flag) = entry.input_schema.get(CLOUD_FRONT_KEY)

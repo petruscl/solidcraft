@@ -5,38 +5,41 @@ use serde_json::Value;
 use solidcraft_doc::Mat;
 use solidcraft_doc::ids::ObjectId;
 use solidcraft_doc::point_cloud::{
-    ColorBy, Colors, Column, Complex, Filter, Floats, Keep, NORMAL_NAMES, On, MAX_COORD, MAX_FILTERS, MAX_NAMES, MAX_POINTS, POINT_SIZE, PointCloud, Points, UNITS, Up, unit_scale,
+    ColorBy, Colors, Column, Complex, Filter, Floats, Keep, MAX_COORD, MAX_FILTERS, MAX_NAMES, MAX_POINTS, NORMAL_NAMES, On, POINT_SIZE, PointCloud,
+    Points, UNITS, Up, unit_scale,
 };
 
 use super::CommandSpec;
 
-#[path = "point_cloud_select.rs"]
-mod select_points;
-#[path = "point_cloud_export.rs"]
-mod export_points;
-#[path = "point_cloud_restore.rs"]
-mod restore_points;
-#[path = "point_cloud_merge.rs"]
-mod merge_points;
-#[path = "point_cloud_trim.rs"]
-mod trim_points;
-#[path = "point_cloud_normals.rs"]
-mod cloud_normals;
-#[path = "point_cloud_reorder.rs"]
-mod reorder_clouds;
 #[path = "point_cloud_components.rs"]
 mod cloud_components;
 #[path = "point_cloud_denoise.rs"]
 mod cloud_denoise;
 #[path = "point_cloud_feature.rs"]
 mod cloud_feature;
+#[path = "point_cloud_normals.rs"]
+mod cloud_normals;
+#[path = "point_cloud_export.rs"]
+mod export_points;
+#[path = "point_cloud_merge.rs"]
+mod merge_points;
+#[path = "point_cloud_reorder.rs"]
+mod reorder_clouds;
+#[path = "point_cloud_restore.rs"]
+mod restore_points;
+#[path = "point_cloud_select.rs"]
+mod select_points;
+#[path = "point_cloud_trim.rs"]
+mod trim_points;
 use crate::params::{bad, bool_, str_};
 use crate::schema::point_cloud::{
-    PointCloudApplySelectionParams, PointCloudApplySelectionResult, PointCloudNormalsParams, PointCloudNormalsResult, PointCloudReorderParams, PointCloudReorderResult, PointCloudDeleteParams, PointCloudDeleteResult, PointCloudDenoiseParams,
-    PointCloudEditParams, PointCloudEditResult, PointCloudExportParams, PointCloudExportResult, PointCloudRestoreParams, PointCloudRestoreResult, PointCloudFilter, PointCloudFilterKeeps, PointCloudInfo, PointCloudInsertParams,
-    PointCloudInsertResult, PointCloudListParams, PointCloudListResult, PointCloudMergeParams, PointCloudMergeResult, PointCloudProperty,
-    PointCloudComponentsParams, PointCloudComponentsResult, PointCloudDenoiseResult, PointCloudReloadParams, PointCloudReloadResult, PointCloudSampleParams, PointCloudSampleResult, PointCloudSelectParams, PointCloudSelectResult,
-    PointCloudTrimParams, PointCloudTrimResult, PointCloudFitFeatureParams, PointCloudFitFeatureResult,
+    PointCloudApplySelectionParams, PointCloudApplySelectionResult, PointCloudComponentsParams, PointCloudComponentsResult, PointCloudDeleteParams,
+    PointCloudDeleteResult, PointCloudDenoiseParams, PointCloudDenoiseResult, PointCloudEditParams, PointCloudEditResult, PointCloudExportParams,
+    PointCloudExportResult, PointCloudFilter, PointCloudFilterKeeps, PointCloudFitFeatureParams, PointCloudFitFeatureResult, PointCloudInfo,
+    PointCloudInsertParams, PointCloudInsertResult, PointCloudListParams, PointCloudListResult, PointCloudMergeParams, PointCloudMergeResult,
+    PointCloudNormalsParams, PointCloudNormalsResult, PointCloudProperty, PointCloudReloadParams, PointCloudReloadResult, PointCloudReorderParams,
+    PointCloudReorderResult, PointCloudRestoreParams, PointCloudRestoreResult, PointCloudSampleParams, PointCloudSampleResult,
+    PointCloudSelectParams, PointCloudSelectResult, PointCloudTrimParams, PointCloudTrimResult,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
@@ -763,7 +766,9 @@ fn apply_selection(s: &mut Session, p: &Value) -> Result<Value> {
             let name: String = name.chars().take(60).collect();
             return Err(bad(
                 cmd,
-                format!("every point of the cloud `{name}` is selected, which would leave it empty, so nothing was changed. Delete that cloud, or hide it (V) to leave it as it is"),
+                format!(
+                    "every point of the cloud `{name}` is selected, which would leave it empty, so nothing was changed. Delete that cloud, or hide it (V) to leave it as it is"
+                ),
             ));
         }
         plan.push((i, c, keep, hidden, *count));
@@ -808,7 +813,11 @@ fn denoise(s: &mut Session, p: &Value) -> Result<Value> {
     let length = |key: &str| match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         // Zero asks for the suggested value, as a form's field left alone.
-        Some(v) => v.as_f64().filter(|n| (0.0..=1e6).contains(n)).map(|n| (n > 0.0).then_some(n)).ok_or_else(|| bad(cmd, format!("`{key}` must be a length in mm"))),
+        Some(v) => v
+            .as_f64()
+            .filter(|n| (0.0..=1e6).contains(n))
+            .map(|n| (n > 0.0).then_some(n))
+            .ok_or_else(|| bad(cmd, format!("`{key}` must be a length in mm"))),
     };
     let (radius, max_error) = (length("radius")?, length("max_error")?);
     let preview = bool_(p, "preview").unwrap_or(false);

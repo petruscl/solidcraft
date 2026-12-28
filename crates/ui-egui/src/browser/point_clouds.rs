@@ -103,14 +103,7 @@ impl Play {
 
 impl CloudPanel {
     pub fn new(app: &SolveApp, cloud: ObjectId) -> Self {
-        CloudPanel {
-            cloud,
-            start: GestureStart::of(&app.session.undo),
-            auto: None,
-            dots: None,
-            tracks: Tracks::default(),
-            play: None,
-        }
+        CloudPanel { cloud, start: GestureStart::of(&app.session.undo), auto: None, dots: None, tracks: Tracks::default(), play: None }
     }
     /// The cloud's automatic height range, worked out again only when its points or placement
     /// change.
@@ -248,9 +241,8 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: 
         let cloud_key = format!("point_cloud:{id}");
         // A filtered cloud says so: a funnel that opens the card with its filters.
         let funnel = format!("{cloud_key}:filter");
-        let kept = crate::point_cloud_filter_notice::counts(app, rows.ui().ctx(), id).map(|(shown, total)| {
-            tr!("ui.point_cloud_filtered.tip", shown = &shown.to_string(), total = &total.to_string()).to_string()
-        });
+        let kept = crate::point_cloud_filter_notice::counts(app, rows.ui().ctx(), id)
+            .map(|(shown, total)| tr!("ui.point_cloud_filtered.tip", shown = &shown.to_string(), total = &total.to_string()).to_string());
         let actions: Vec<_> = kept
             .iter()
             .map(|tip| crate::ui_kit::TreeAction { icon: "filter", hover_only: false, label: tip, reason: None, target: &funnel })
@@ -391,10 +383,7 @@ pub(crate) fn rename_all(app: &mut SolveApp, ids: &[ObjectId], name: &str) -> Re
     let start = GestureStart::of(&app.session.undo);
     let mut result = Ok(());
     for id in ids {
-        let free = std::iter::once(name.to_string())
-            .chain((2..).map(|k| format!("{name} ({k})")))
-            .find(|n| !taken.contains(n))
-            .unwrap_or_default();
+        let free = std::iter::once(name.to_string()).chain((2..).map(|k| format!("{name} ({k})"))).find(|n| !taken.contains(n)).unwrap_or_default();
         result = app.run("pointcloud.edit", json!({ "cloud": id, "name": free })).map(|_| ());
         if result.is_err() {
             break;

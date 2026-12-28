@@ -19,9 +19,9 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::{CloudSelection, ScreenGrid};
+use solidcraft_engine::doc::Mat;
 use solidcraft_engine::doc::ids::ObjectId;
 use solidcraft_engine::doc::point_cloud::{Filter, PointCloud};
-use solidcraft_engine::doc::Mat;
 
 use crate::viewport::Proj;
 use crate::{SolveApp, ui_kit};
@@ -126,11 +126,7 @@ pub(crate) fn begin(app: &SolveApp, brush: &mut Brush, proj: &Proj, at: egui::Po
             let all: Vec<_> = doc.point_clouds.iter().filter(|c| c.visible).collect();
             ScreenGrid::new(&view, size, &pick, front.then_some(&all[..]))
         };
-        let grid = if total >= LARGE && app.apply_off_thread.is_some() {
-            off_thread(build)
-        } else {
-            Grid::Ready(build())
-        };
+        let grid = if total >= LARGE && app.apply_off_thread.is_some() { off_thread(build) } else { Grid::Ready(build()) };
         brush.grid = Some((key, grid));
     }
     brush.stroke = Some(Stroke { places: vec![at], taken: 0, marked: Vec::new(), rect: proj.rect, view, remove, radius: radius(app) });
@@ -298,7 +294,17 @@ struct Seed {
 
 impl Default for Pieces {
     fn default() -> Pieces {
-        Pieces { gap: None, suggested: 1.0, take: Take::Clicked, smaller_than: 100, seeds: Vec::new(), base: None, seen: None, found: None, dirty: false }
+        Pieces {
+            gap: None,
+            suggested: 1.0,
+            take: Take::Clicked,
+            smaller_than: 100,
+            seeds: Vec::new(),
+            base: None,
+            seen: None,
+            found: None,
+            dirty: false,
+        }
     }
 }
 
@@ -333,10 +339,7 @@ impl Pieces {
     /// but the panel; `idle` while no run is under way. A change that waited is not sent on its own
     /// after that.
     pub(crate) fn check(&mut self, clouds: &[PointCloud], selection: u64, idle: bool) {
-        let stale = self
-            .seeds
-            .iter()
-            .any(|s| !clouds.iter().any(|c| c.id == s.cloud && std::sync::Arc::ptr_eq(&s.points, c.points.values())));
+        let stale = self.seeds.iter().any(|s| !clouds.iter().any(|c| c.id == s.cloud && std::sync::Arc::ptr_eq(&s.points, c.points.values())));
         if stale || (idle && self.seen.is_some_and(|seen| seen != selection)) {
             self.forget();
         }
@@ -414,12 +417,7 @@ pub(crate) fn brush_card(app: &mut SolveApp, ctx: &egui::Context, rect: egui::Re
         ui.set_width(260.0);
         ui.horizontal(|ui| {
             ui.label(label.as_str());
-            ui_kit::slider(
-                ui,
-                &mut size,
-                RADIUS,
-                ui_kit::Slider { format: |v| format!("{v:.0} px"), ..Default::default() },
-            );
+            ui_kit::slider(ui, &mut size, RADIUS, ui_kit::Slider { format: |v| format!("{v:.0} px"), ..Default::default() });
         });
     });
     if size != radius(app) {

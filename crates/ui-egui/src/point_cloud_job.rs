@@ -69,8 +69,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &'static str, params: Value, title: 
     let copy = app.session.scratch();
     let commands = vec![(id.to_string(), params.clone())];
     // What leaves the design as it is: an export, and a fit that neither creates nor colors.
-    let answers = id == "pointcloud.export"
-        || (id == "pointcloud.fit_feature" && params.get("create").is_none() && params.get("color").is_none());
+    let answers = id == "pointcloud.export" || (id == "pointcloud.fit_feature" && params.get("create").is_none() && params.get("color").is_none());
     let work = move || {
         if answers {
             let mut copy = copy;

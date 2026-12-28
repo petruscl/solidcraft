@@ -26,7 +26,8 @@ pub(crate) fn show(app: &SolveApp, ui: &mut egui::Ui, chosen: &mut Vec<ObjectId>
     egui::ScrollArea::vertical().id_salt("point_cloud_field").max_height(220.0).show(ui, |ui| {
         for cloud in clouds.iter() {
             let on = chosen.contains(&cloud.id);
-            let label = if cloud.visible { cloud.name.clone() } else { tr!(app, "ui.point_cloud_field.hidden", name = cloud.name.as_str()).to_owned() };
+            let label =
+                if cloud.visible { cloud.name.clone() } else { tr!(app, "ui.point_cloud_field.hidden", name = cloud.name.as_str()).to_owned() };
             ui.push_id(cloud.id, |ui| {
                 let kind = if on { ui_kit::Button::SmallSelected } else { ui_kit::Button::Small };
                 if ui_kit::button(ui, label, kind).clicked() {

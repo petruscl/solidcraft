@@ -399,7 +399,12 @@ impl PointCloud {
         let value = |k: usize| self.complex.columns.get(k).and_then(|c| c.values.0.get(i)).map(|v| f64::from(*v));
         let n = Vec3::new(value(at[0])?, value(at[1])?, value(at[2])?);
         // Unit length whatever the file held; a zero or unusable one stays zero.
-        Some(crate::apply_vector(&self.transform, n).normalized().filter(|n| n.x.is_finite() && n.y.is_finite() && n.z.is_finite()).unwrap_or(Vec3::ZERO))
+        Some(
+            crate::apply_vector(&self.transform, n)
+                .normalized()
+                .filter(|n| n.x.is_finite() && n.y.is_finite() && n.z.is_finite())
+                .unwrap_or(Vec3::ZERO),
+        )
     }
     /// Transform a world-space ray `(o, d)` into the raw `points` frame (before `origin` and
     /// `transform`). Because `transform` is rigid, distances along and perpendicular to the ray

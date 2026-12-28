@@ -218,9 +218,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
             dismiss = ui_kit::button(ui, tr!(app, "ui.cancel"), ui_kit::Button::Small).clicked();
             // No cloud chosen never means all of them.
             let ready = !state.only_chosen || !state.chosen.is_empty();
-            go = ui
-                .add_enabled_ui(ready, |ui| ui_kit::button(ui, tr!(app, "ui.point_cloud_export.export"), ui_kit::Button::Primary).clicked())
-                .inner;
+            go = ui.add_enabled_ui(ready, |ui| ui_kit::button(ui, tr!(app, "ui.point_cloud_export.export"), ui_kit::Button::Primary).clicked()).inner;
         });
     });
     if dismiss || modal.should_close() {

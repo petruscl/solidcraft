@@ -237,10 +237,7 @@ fn noise_on_a_cube_is_found_by_the_local_plane_and_the_edges_are_spared() {
     let c = &s.doc.point_clouds[0];
     let left: Vec<_> = (0..c.len()).filter_map(|i| c.world_point(i)).collect();
     assert!(left.iter().all(|p| p.z < 41.0), "a stray stayed");
-    let on_edge = left
-        .iter()
-        .filter(|p| [p.x, p.y, p.z].iter().filter(|v| v.abs() < 0.2 || (**v - 40.0).abs() < 0.2).count() >= 2)
-        .count();
+    let on_edge = left.iter().filter(|p| [p.x, p.y, p.z].iter().filter(|v| v.abs() < 0.2 || (**v - 40.0).abs() < 0.2).count() >= 2).count();
     // 12 edges of 39 inner points and 8 corners, each sampled by two or three faces.
     let expected = 12 * 39 * 2 + 8 * 3;
     assert!(on_edge >= expected * 99 / 100, "{on_edge} of {expected}");
@@ -307,7 +304,9 @@ fn pieces_and_noise_report_progress_and_stop_on_cancel() {
     let d = dir("cancel");
     let mut s = Session::default();
     insert(&mut s, &d, "scan", &plate(0.0));
-    for (command, params) in [("pointcloud.components", json!({"except_largest": true})), ("pointcloud.denoise", json!({"cloud": "scan", "method": "plane"}))] {
+    for (command, params) in
+        [("pointcloud.components", json!({"except_largest": true})), ("pointcloud.denoise", json!({"cloud": "scan", "method": "plane"}))]
+    {
         let progress = std::sync::Arc::new(Progress::default());
         progress.cancel();
         let error = watch(progress, || s.execute(command, &params)).unwrap_err().to_string();
@@ -449,11 +448,7 @@ fn curved(hole: bool, r: f64, density: f64, noise: f64) -> Vec<([f64; 3], On)> {
             moved += 1;
         }
     }
-    points
-        .into_iter()
-        .enumerate()
-        .map(|(i, (p, n, on))| (std::array::from_fn(|k| p[k] + n[k] * normal(i) * noise), on))
-        .collect()
+    points.into_iter().enumerate().map(|(i, (p, n, on))| (std::array::from_fn(|k| p[k] + n[k] * normal(i) * noise), on)).collect()
 }
 
 /// Fillets and holes of small radii keep their points, and the noise by them is still found.

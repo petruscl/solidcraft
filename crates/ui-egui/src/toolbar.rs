@@ -1764,7 +1764,9 @@ pub(crate) fn shell_cards(app: &SolveApp, available: Rect) -> crate::ui_kit::Car
 /// short window. The Render workspace keeps its own stage bar whole, and a plugin's mode its ribbon,
 /// where Finish and Cancel are.
 pub(crate) fn tabs_only(app: &SolveApp) -> bool {
-    (app.preferences.ribbon_tabs_only || !app.shell.small_window.bands.panels) && !crate::render_workspace::active(app) && crate::plugin_mode::current(app).is_none()
+    (app.preferences.ribbon_tabs_only || !app.shell.small_window.bands.panels)
+        && !crate::render_workspace::active(app)
+        && crate::plugin_mode::current(app).is_none()
 }
 
 /// The ribbon's buttons carry their labels: the preference, unless the window is too short.

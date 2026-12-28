@@ -768,7 +768,7 @@ impl PreviewState {
         self.mirror_decided = None;
         self.mirror_ok_set = None;
         self.clouds = None;
-                self.points.clear();
+        self.points.clear();
         self.directions.clear();
         self.axes.clear();
         self.centrelines.clear();

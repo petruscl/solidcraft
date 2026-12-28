@@ -563,7 +563,8 @@ fn tab_groups(app: &SolveApp, workspace: &Workspace, groups: &[solidcraft_engine
                         name,
                         icon: icon.to_owned(),
                         on: crate::plugin_cloud_pick::active(app, &workspace.plugin.id, entry)
-                            || crate::plugin_mode::current(app).is_some_and(|mode| mode.plugin == workspace.plugin.id && declared.is_some_and(|d| d.mode().is_some()))
+                            || crate::plugin_mode::current(app)
+                                .is_some_and(|mode| mode.plugin == workspace.plugin.id && declared.is_some_and(|d| d.mode().is_some()))
                             || declared
                                 .and_then(|declared| declared.checked_storage_key())
                                 .is_some_and(|key| solidcraft_engine::plugin::stored_flag(&app.session, &workspace.plugin.id, key)),

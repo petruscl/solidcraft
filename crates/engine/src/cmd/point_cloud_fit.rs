@@ -245,8 +245,10 @@ pub(super) fn fit(
     let target = Target { body, all: (0..body.face_count()).collect(), datum, max_distance };
     let n = points.len() as f64;
     let middle = points.iter().fold([0.0; 3], |m, p| [m[0] + p.x / n, m[1] + p.y / n, m[2] + p.z / n]);
-    let radius =
-        (points.iter().map(|p| (p.x - middle[0]).det_powi(2) + (p.y - middle[1]).det_powi(2) + (p.z - middle[2]).det_powi(2)).sum::<f64>() / n).sqrt().max(1.0);
+    let radius = (points.iter().map(|p| (p.x - middle[0]).det_powi(2) + (p.y - middle[1]).det_powi(2) + (p.z - middle[2]).det_powi(2)).sum::<f64>()
+        / n)
+        .sqrt()
+        .max(1.0);
 
     let mut total = Move::NONE;
     let mut moved_points = points.to_vec();
@@ -270,7 +272,9 @@ pub(super) fn fit(
                 // How far off it is, from some of the points.
                 let some: Vec<Vec3> = points.iter().step_by(points.len().div_ceil(500).max(1)).copied().collect();
                 let nearest = target.distances(&some, target.datum.unwrap_or(&target.all))?.into_iter().flatten().reduce(f64::min);
-                let nearest = nearest.filter(|d| *d > max_distance).map_or_else(String::new, |d| format!(" (the nearest cloud point is about {d:.0} mm from it)"));
+                let nearest = nearest
+                    .filter(|d| *d > max_distance)
+                    .map_or_else(String::new, |d| format!(" (the nearest cloud point is about {d:.0} mm from it)"));
                 return Err(format!(
                     "fewer than {FEWEST} cloud points lie within {max_distance} mm of the {}{nearest}: move the cloud closer to the body first, or raise max_distance",
                     if target.datum.is_some() { "datum faces" } else { "body" }

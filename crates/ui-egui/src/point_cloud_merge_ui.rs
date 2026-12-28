@@ -54,8 +54,7 @@ fn finished(app: &mut SolveApp, mut state: Dialog, merged: &str, result: Result<
         Ok(result) => {
             let into = ObjectId::from_json(&result["cloud"]).map(|id| names(app, &[id])).unwrap_or_default();
             let points = result["points"].as_u64().unwrap_or(0).to_string();
-            let mut message =
-                tr!(app, "ui.point_cloud_merge.done", clouds = merged, name = into.as_str(), points = points.as_str()).to_owned();
+            let mut message = tr!(app, "ui.point_cloud_merge.done", clouds = merged, name = into.as_str(), points = points.as_str()).to_owned();
             message.push(' ');
             let originals = if state.keep_originals { tr!(app, "ui.point_cloud_merge.kept") } else { tr!(app, "ui.point_cloud_merge.removed") };
             message.push_str(originals);

@@ -277,7 +277,8 @@ fn face(points: &[P], of: &[u32], reach: f64, seed: u64) -> Option<(Plane, Vec<u
         }
     }
     let (_, rough) = best?;
-    let within = |plane: &Plane| -> Vec<u32> { of.iter().copied().filter(|&i| points.get(i as usize).is_some_and(|p| plane.off(*p) <= reach)).collect() };
+    let within =
+        |plane: &Plane| -> Vec<u32> { of.iter().copied().filter(|&i| points.get(i as usize).is_some_and(|p| plane.off(*p) <= reach)).collect() };
     let first = within(&rough);
     // Fitted again to all it holds: a plane of three noisy points leans.
     let plane = fit(points, &first).unwrap_or(rough);
