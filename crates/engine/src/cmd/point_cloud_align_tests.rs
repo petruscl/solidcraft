@@ -1,3 +1,4 @@
+use cad_geom::det::DetMath;
 use serde_json::{Value, json};
 
 use crate::Session;
@@ -19,7 +20,7 @@ fn scanned(defect: f64, deg: f64, shift: [f64; 3]) -> Vec<[f64; 3]> {
         points.push([0.0, y, z]);
         points.push([40.0, y, z]);
     }
-    let (s, c) = deg.to_radians().sin_cos();
+    let (s, c) = deg.to_radians().det_sin_cos();
     points.iter().map(|p| [c * p[0] - s * p[1] + shift[0], s * p[0] + c * p[1] + shift[1], p[2] + shift[2]]).collect()
 }
 

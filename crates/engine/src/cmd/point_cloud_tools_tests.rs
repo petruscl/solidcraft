@@ -2,6 +2,7 @@
 //! by the local plane.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use cad_geom::det::DetMath;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -363,7 +364,7 @@ fn noise_removal_keeps_what_a_filter_hides_and_judges_with_it() {
 /// A number with a normal scatter of one, from `i`.
 fn normal(i: usize) -> f64 {
     let (a, b) = ((jitter(i * 2) + 1.0) * 0.5, (jitter(i * 2 + 1) + 1.0) * 0.5);
-    (-2.0 * (1.0 - a).max(1e-12).ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+    (-2.0 * (1.0 - a).max(1e-12).det_ln()).sqrt() * (std::f64::consts::TAU * b).det_cos()
 }
 
 /// What a point of a curved part is.
@@ -395,7 +396,7 @@ fn curved(hole: bool, r: f64, density: f64, noise: f64) -> Vec<([f64; 3], On)> {
             }
         }
         for _ in 0..count(std::f64::consts::TAU * r * 10.0) {
-            let (sin, cos) = (unit() * std::f64::consts::TAU).sin_cos();
+            let (sin, cos) = (unit() * std::f64::consts::TAU).det_sin_cos();
             points.push(([r * cos, r * sin, -unit() * 10.0], [cos, sin, 0.0], On::Curve));
         }
     } else {
@@ -406,7 +407,7 @@ fn curved(hole: bool, r: f64, density: f64, noise: f64) -> Vec<([f64; 3], On)> {
             points.push(([0.0, unit() * 20.0, r + unit() * (20.0 - r)], [1.0, 0.0, 0.0], On::Flat));
         }
         for _ in 0..count(std::f64::consts::FRAC_PI_2 * r * 20.0) {
-            let (sin, cos) = (std::f64::consts::PI * (1.0 + unit() * 0.5)).sin_cos();
+            let (sin, cos) = (std::f64::consts::PI * (1.0 + unit() * 0.5)).det_sin_cos();
             points.push(([r + r * cos, unit() * 20.0, r + r * sin], [cos, 0.0, sin], On::Curve));
         }
     }

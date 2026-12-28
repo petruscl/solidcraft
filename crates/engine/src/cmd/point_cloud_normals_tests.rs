@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use cad_geom::det::DetMath;
 use serde_json::{Value, json};
 use solidcraft_doc::point_cloud::{PointCloud, Up};
 use solidcraft_geom::prelude::*;
@@ -14,7 +15,7 @@ fn sphere(n: usize) -> Vec<[f64; 3]> {
             let z = 1.0 - 2.0 * (i as f64 + 0.5) / n as f64;
             let r = (1.0 - z * z).sqrt();
             let a = golden * i as f64;
-            [20.0 * r * a.cos(), 20.0 * r * a.sin(), 20.0 * z]
+            [20.0 * r * a.det_cos(), 20.0 * r * a.det_sin(), 20.0 * z]
         })
         .collect()
 }

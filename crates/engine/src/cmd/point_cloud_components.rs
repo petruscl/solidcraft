@@ -519,7 +519,7 @@ mod tests {
             let mut parent: Vec<u32> = (0..points.len() as u32).collect();
             for i in 0..points.len() {
                 for j in 0..i {
-                    if (0..3).map(|k| (points[i][k] - points[j][k]).powi(2)).sum::<f64>() <= gap * gap {
+                    if (0..3).map(|k| (points[i][k] - points[j][k]).det_powi(2)).sum::<f64>() <= gap * gap {
                         join(&mut parent, i as u32, j as u32);
                     }
                 }

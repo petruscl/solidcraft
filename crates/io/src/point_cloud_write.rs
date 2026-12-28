@@ -239,7 +239,7 @@ fn ply(c: &CloudData, text: bool, mut step: Step) -> Result<Vec<u8>> {
         }
     }
     let columns: Vec<_> = of(On::Segment).collect();
-    for (i, corners) in c.segments.chunks_exact(2).enumerate() {
+    for (i, corners) in c.segments.as_chunks::<2>().0.iter().enumerate() {
         stepped(&mut step, i, c.positions.len())?;
         corners.iter().for_each(|v| out.extend(v.to_le_bytes()));
         for (k, integer) in &columns {
@@ -247,7 +247,7 @@ fn ply(c: &CloudData, text: bool, mut step: Step) -> Result<Vec<u8>> {
         }
     }
     let columns: Vec<_> = of(On::Triangle).collect();
-    for (i, corners) in c.triangles.chunks_exact(3).enumerate() {
+    for (i, corners) in c.triangles.as_chunks::<3>().0.iter().enumerate() {
         stepped(&mut step, i, c.positions.len())?;
         out.push(3);
         corners.iter().for_each(|v| out.extend(v.to_le_bytes()));
@@ -284,19 +284,17 @@ fn ply_text(c: &CloudData, mut head: String, mut step: Step) -> Result<Vec<u8>> 
         numbers(&mut head, &columns, i);
     }
     let columns = of(On::Segment);
-    for (i, corners) in c.segments.chunks_exact(2).enumerate() {
+    for (i, corners) in c.segments.as_chunks::<2>().0.iter().enumerate() {
         stepped(&mut step, i, c.positions.len())?;
-        if let [a, b] = corners {
-            let _ = write!(head, "{a} {b}");
-        }
+        let [a, b] = corners;
+        let _ = write!(head, "{a} {b}");
         numbers(&mut head, &columns, i);
     }
     let columns = of(On::Triangle);
-    for (i, corners) in c.triangles.chunks_exact(3).enumerate() {
+    for (i, corners) in c.triangles.as_chunks::<3>().0.iter().enumerate() {
         stepped(&mut step, i, c.positions.len())?;
-        if let [a, b, d] = corners {
-            let _ = write!(head, "3 {a} {b} {d}");
-        }
+        let [a, b, d] = corners;
+        let _ = write!(head, "3 {a} {b} {d}");
         numbers(&mut head, &columns, i);
     }
     Ok(head.into_bytes())

@@ -505,10 +505,8 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
         .show(ctx, true, |ui| {
             ui_kit::row(ui, solidcraft_ui_text::tr_label("Points"), |ui| ui.label(c.len().to_string()));
             // The dots' size, where some points are dots: those no segment or triangle ends on.
-            if dots > 0 {
-                if dots < c.len() {
-                    ui_kit::row(ui, solidcraft_ui_text::tr_label("Dots"), |ui| ui.label(dots.to_string()));
-                }
+            if dots > 0 && dots < c.len() {
+                ui_kit::row(ui, solidcraft_ui_text::tr_label("Dots"), |ui| ui.label(dots.to_string()));
             }
             let units: Vec<&str> = UNITS.iter().map(|(u, _)| *u).collect();
             let was = units.iter().position(|u| *u == c.units).unwrap_or(0);

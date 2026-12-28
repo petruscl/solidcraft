@@ -2,6 +2,7 @@
 //! was fixed before the fit was run against it.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use cad_geom::det::DetMath;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -28,7 +29,7 @@ impl Rng {
     }
     fn gauss(&mut self, sigma: f64) -> f64 {
         let (a, b) = (self.uniform().max(1e-12), self.uniform());
-        sigma * (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+        sigma * (-2.0 * a.det_ln()).sqrt() * (std::f64::consts::TAU * b).det_cos()
     }
 }
 
@@ -60,7 +61,7 @@ fn frame(axis: P) -> (P, P, P) {
 }
 /// Degrees between two lines.
 fn between(a: P, b: P) -> f64 {
-    len(cross(unit(a), unit(b))).clamp(0.0, 1.0).asin().to_degrees()
+    len(cross(unit(a), unit(b))).clamp(0.0, 1.0).det_asin().to_degrees()
 }
 /// The distance of `p` from the line through `c` along `a`.
 fn off_axis(p: P, c: P, a: P) -> f64 {
@@ -80,7 +81,7 @@ fn cylinder(center: P, axis: P, radius: f64, arc: f64, height: f64, n: usize, si
             let t = (rng.uniform() * arc).to_radians();
             let h = (rng.uniform() - 0.5) * height;
             let r = radius + rng.gauss(sigma);
-            add(center, add(add(mul(u, r * t.cos()), mul(v, r * t.sin())), mul(a, h)))
+            add(center, add(add(mul(u, r * t.det_cos()), mul(v, r * t.det_sin())), mul(a, h)))
         })
         .collect()
 }
@@ -210,7 +211,7 @@ fn circle_case(test: &str, center: P, arc: f64, limit: f64, outliers: bool, para
     let found = vec(&r["circle"]["center"]);
     let radius = (r["circle"]["radius"].as_f64().unwrap() - 10.0).abs();
     let apart = sub(found, center);
-    row(test, &[("radius mm", radius, limit), ("center mm", apart[0].hypot(apart[1]), limit)], &r);
+    row(test, &[("radius mm", radius, limit), ("center mm", apart[0].det_hypot(apart[1]), limit)], &r);
     r
 }
 
@@ -302,7 +303,7 @@ fn a_hole_in_a_thin_plate_by_its_wall() {
     let radius = (r["circle"]["radius"].as_f64().unwrap() - 5.0).abs();
     let apart = sub(found, center);
     let tilt = between(vec(&r["circle"]["normal"]), [0.0, 0.0, 1.0]);
-    row("hole-wall", &[("radius mm", radius, 0.005), ("center mm", apart[0].hypot(apart[1]), 0.005), ("normal deg", tilt, 1.0)], &r);
+    row("hole-wall", &[("radius mm", radius, 0.005), ("center mm", apart[0].det_hypot(apart[1]), 0.005), ("normal deg", tilt, 1.0)], &r);
 }
 
 /// The face of a plate around a hole of radius 5, scanned on a 0.2 mm grid.
@@ -316,7 +317,7 @@ fn face_around(center: P, hole: f64) -> Vec<P> {
     for i in -40..=40 {
         for j in -40..=40 {
             let (x, y) = (f64::from(i) * 0.2 + (rng.uniform() - 0.5) * 0.05, f64::from(j) * 0.2 + (rng.uniform() - 0.5) * 0.05);
-            if x.hypot(y) >= hole {
+            if x.det_hypot(y) >= hole {
                 points.push(add(center, [x, y, rng.gauss(0.005)]));
             }
         }
@@ -331,7 +332,7 @@ fn a_hole_in_a_thin_plate_by_the_edge_of_its_face() {
         let radius = (r["circle"]["radius"].as_f64().unwrap() - 5.0).abs();
         let apart = sub(vec(&r["circle"]["center"]), center);
         // The edge of a scanned face is known to about its point spacing.
-        row(test, &[("radius mm", radius, 0.2), ("center mm", apart[0].hypot(apart[1]), 0.1)], &r);
+        row(test, &[("radius mm", radius, 0.2), ("center mm", apart[0].det_hypot(apart[1]), 0.1)], &r);
         assert!(r["boundary_points"].as_u64().unwrap() > 20, "{r}");
         assert!((r["point_spacing_mm"].as_f64().unwrap() - 0.2).abs() < 0.05, "{r}");
         assert_eq!(r["side"], "hole");
@@ -549,7 +550,7 @@ fn pin_end() -> Vec<P> {
     for i in -30..=30 {
         for j in -30..=30 {
             let (x, y) = (f64::from(i) * 0.2 + (rng.uniform() - 0.5) * 0.05, f64::from(j) * 0.2 + (rng.uniform() - 0.5) * 0.05);
-            if x.hypot(y) <= 5.0 {
+            if x.det_hypot(y) <= 5.0 {
                 points.push([x + 3.0, y + 4.0, 1.0 + rng.gauss(0.005)]);
             }
         }
@@ -728,8 +729,13 @@ fn a_hole_small_against_the_spacing_is_known_to_a_whole_spacing() {
         let told = r["radius_std_error_mm"].as_f64().unwrap();
         let spacing = r["point_spacing_mm"].as_f64().unwrap();
         println!("SMALL | radius {radius} | off {off:.5} | told {told:.5} | spacing {spacing:.5}");
-        assert!(warned(&r, "about one point spacing") && warned(&r, "a hole reads larger"), "{r}");
-        assert!(told >= spacing, "{told} is under a spacing of {spacing}: {r}");
+        // A whole spacing is said under 5 of the spacings measured, half from there on: the
+        // jittered grid measures a little under its 0.2 mm, so 1 mm stands above 5 of them.
+        let small = radius < 5.0 * spacing;
+        assert_eq!(small, radius < 0.75, "{spacing}");
+        let (words, share) = if small { ("about one point spacing", 1.0) } else { ("about half the point spacing", 0.5) };
+        assert!(warned(&r, words) && warned(&r, "a hole reads larger"), "{r}");
+        assert!(told >= share * spacing, "{told} is under {share} of a spacing of {spacing}: {r}");
         assert!(off.abs() <= told, "{off} is beyond the {told} told: {r}");
     }
 }
@@ -748,7 +754,7 @@ fn a_fitted_direction_without_an_error_to_tell_is_warned_about() {
 /// cos^2 or sin^2 across the arc.
 fn expected_arc_tilt(height: f64, arc: f64, n: f64) -> f64 {
     let a = arc.to_radians();
-    let (cos2, sin2) = (0.5 + a.sin() / (2.0 * a), 0.5 - a.sin() / (2.0 * a));
+    let (cos2, sin2) = (0.5 + a.det_sin() / (2.0 * a), 0.5 - a.det_sin() / (2.0 * a));
     (SIGMA * (12.0 / n * (1.0 / cos2 + 1.0 / sin2)).sqrt() / height).to_degrees()
 }
 

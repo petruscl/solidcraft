@@ -55,6 +55,7 @@
 //! the release runs the entry with `{"drag": {"cloud", "matrix", "with"}}`, the cloud's new placement as
 //! `pointcloud.edit` takes it. The host changes nothing itself.
 
+use cad_geom::det::DetMath;
 use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
@@ -509,7 +510,7 @@ fn pair_tag(rect: egui::Rect, index: usize, count: usize) -> egui::Rect {
 /// Whether the view being drawn is the half left of the divider.
 fn left_half(app: &SolveApp, pick: &CloudPick) -> bool {
     let view = app.viewport.compass_view.unwrap_or_else(|| app.docs.views.active().id);
-    pick.split.as_ref().map_or(true, |s| s.panes[0].0 == view)
+    pick.split.as_ref().is_none_or(|s| s.panes[0].0 == view)
 }
 
 /// Each half's cloud name, and the pairs along the divider.
@@ -538,8 +539,8 @@ fn paint_split(app: &SolveApp, painter: &egui::Painter, proj: &Proj, pick: &Clou
         let [browser, gizmo] = view_buttons(proj.rect);
         let browser_text = if hides_browser(app) { tr!(app, "ui.plugin_cloud_show_browser") } else { tr!(app, "ui.plugin_cloud_hide_browser") };
         let gizmo_text = if hides_gizmo(app) { tr!(app, "ui.plugin_cloud_show_gizmo") } else { tr!(app, "ui.plugin_cloud_hide_gizmo") };
-        tag(browser, egui::Color32::from_black_alpha(190), &browser_text);
-        tag(gizmo, egui::Color32::from_black_alpha(190), &gizmo_text);
+        tag(browser, egui::Color32::from_black_alpha(190), browser_text);
+        tag(gizmo, egui::Color32::from_black_alpha(190), gizmo_text);
     }
     if left_half(app, pick) {
         for (i, (label, text, worst)) in pick.pairs.iter().enumerate() {
@@ -1087,7 +1088,7 @@ fn begin(app: &mut SolveApp, proj: &Proj, press: egui::Pos2) {
     let mut sum = Vec3::ZERO;
     let mut count = 0.0;
     for corner in corners {
-        sum = sum + corner;
+        sum += corner;
         count += 1.0;
     }
     if count == 0.0 {
@@ -1128,7 +1129,7 @@ fn step(drag: &Drag, proj: &Proj, at: egui::Pos2, turning: bool) -> Option<Mat> 
         let middle = proj.to_screen(drag.center)?;
         let (a, b) = (drag.press - middle, at - middle);
         // Screen y points down, so a clockwise sweep is a positive turn about the view direction.
-        let (sin, cos) = f64::from(b.y.atan2(b.x) - a.y.atan2(a.x)).sin_cos();
+        let (sin, cos) = f64::from(b.y.det_atan2(b.x) - a.y.det_atan2(a.x)).det_sin_cos();
         for (column, axis) in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0)].into_iter().enumerate() {
             let turned = axis * cos + n.cross(axis) * sin + n * (n.dot(axis) * (1.0 - cos));
             m[column] = [turned.x, turned.y, turned.z, 0.0];

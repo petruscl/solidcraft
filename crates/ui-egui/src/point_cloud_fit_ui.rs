@@ -369,18 +369,18 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 "plane" => tr!(app, "ui.point_cloud_fit.normal_axis"),
                 _ => tr!(app, "ui.point_cloud_fit.axis"),
             };
-            choice(ui, axis, &mut panel.axis, &[auto.as_ref(), "X", "Y", "Z"]);
+            choice(ui, axis, &mut panel.axis, &[auto, "X", "Y", "Z"]);
             if panel.axis > 0 {
                 ui_kit::checkbox(ui, tr!(app, "ui.point_cloud_fit.fixed"), &mut panel.fixed);
             }
             if panel.kind == "circle" {
-                choice(ui, tr!(app, "ui.point_cloud_fit.plane"), &mut panel.plane, &[auto.as_ref(), "XY", "XZ", "YZ"]);
+                choice(ui, tr!(app, "ui.point_cloud_fit.plane"), &mut panel.plane, &[auto, "XY", "XZ", "YZ"]);
                 let sampling = [tr!(app, "ui.point_cloud_fit.wall"), tr!(app, "ui.point_cloud_fit.edge")];
                 choice(ui, tr!(app, "ui.point_cloud_fit.sampling"), &mut panel.sampling, &sampling.each_ref().map(|s| s.as_ref()));
             }
             if panel.kind != "plane" {
                 let (hole, pin) = (tr!(app, "ui.point_cloud_fit.hole"), tr!(app, "ui.point_cloud_fit.pin"));
-                choice(ui, tr!(app, "ui.point_cloud_fit.side"), &mut panel.side, &[auto.as_ref(), hole.as_ref(), pin.as_ref()]);
+                choice(ui, tr!(app, "ui.point_cloud_fit.side"), &mut panel.side, &[auto, hole, pin]);
             }
             ui.separator();
             if let Some(result) = &panel.result {

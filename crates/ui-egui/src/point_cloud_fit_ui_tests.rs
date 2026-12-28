@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use cad_geom::det::DetMath;
 use std::time::Duration;
 
 use serde_json::json;
@@ -203,7 +204,7 @@ fn a_projection_plane_chosen_in_the_panel_keeps_the_height_of_the_points() {
     let points: String = (0..200)
         .map(|i| {
             let t = f64::from(i) * std::f64::consts::TAU / 200.0;
-            format!("{} {} 50\n", 5.0 * t.cos(), 5.0 * t.sin())
+            format!("{} {} 50\n", 5.0 * t.det_cos(), 5.0 * t.det_sin())
         })
         .collect();
     std::fs::write(&file, points).unwrap();
