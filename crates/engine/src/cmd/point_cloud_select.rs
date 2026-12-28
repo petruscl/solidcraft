@@ -3,6 +3,7 @@
 //! a cloud as they were, so it drops by itself once those points change (an erase, a reload, an
 //! undo).
 
+use cad_geom::det::DetMath;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -303,7 +304,7 @@ impl ScreenGrid {
         let length = dx * dx + dy * dy;
         let away = |x: f32, y: f32| {
             let t = if length > 0.0 { (((x - a[0]) * dx + (y - a[1]) * dy) / length).clamp(0.0, 1.0) } else { 0.0 };
-            (x - a[0] - t * dx).hypot(y - a[1] - t * dy)
+            (x - a[0] - t * dx).det_hypot(y - a[1] - t * dy)
         };
         let clamp = |v: f32| v.clamp(-GRID_MARGIN * 8.0, GRID_MARGIN * 32.0);
         let low = |u: f32, v: f32| (clamp(u.min(v) - radius) / self.cell).floor() as i32;

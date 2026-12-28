@@ -2,6 +2,7 @@
 //! The points leave the design (undo brings them back); the file they came from is not touched, so
 //! `pointcloud.reload` reads them again.
 
+use cad_geom::det::DetMath;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -95,7 +96,7 @@ pub(super) fn steady(points: &[[f32; 3]], neighbors: usize, sigma: f64) -> Optio
                                 cell.iter()
                                     .filter(|j| **j != i)
                                     .filter_map(|&j| p.get(j))
-                                    .map(|o| (0..3).map(|k| (o[k] - q[k]).powi(2)).sum::<f64>()),
+                                    .map(|o| (0..3).map(|k| (o[k] - q[k]).det_powi(2)).sum::<f64>()),
                             );
                         }
                     }
@@ -118,7 +119,7 @@ pub(super) fn steady(points: &[[f32; 3]], neighbors: usize, sigma: f64) -> Optio
         return None;
     }
     let average = finite.iter().sum::<f64>() / finite.len() as f64;
-    let deviation = (finite.iter().map(|d| (d - average).powi(2)).sum::<f64>() / finite.len() as f64).sqrt();
+    let deviation = (finite.iter().map(|d| (d - average).det_powi(2)).sum::<f64>() / finite.len() as f64).sqrt();
     let limit = average + sigma * deviation;
     Some(mean.iter().map(|d| *d <= limit).collect())
 }
