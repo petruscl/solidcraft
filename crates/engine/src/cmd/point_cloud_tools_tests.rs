@@ -236,14 +236,19 @@ fn noise_on_a_cube_is_found_by_the_local_plane_and_the_edges_are_spared() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// A number is an id and never a name, for the deviation commands as for the others.
+/// A number is an id first and a name after it, for the deviation commands as for the others:
+/// one that is no cloud's id finds the cloud of that name, and one that is neither finds none.
 #[test]
-fn a_number_of_no_cloud_is_not_taken_for_a_name() {
+fn a_number_of_no_cloud_is_taken_for_a_name_and_one_of_neither_for_nothing() {
     let d = dir("number");
     let mut s = Session::default();
     insert(&mut s, &d, "4321", &plate(0.0));
-    let error = s.execute("pointcloud.deviation", &json!({"cloud": 4321, "body": 1})).unwrap_err().to_string();
-    assert!(error.contains("no point cloud `4321`"), "{error}");
+    let mut refused = |cloud: u64| s.execute("pointcloud.deviation", &json!({"cloud": cloud, "body": "none"})).unwrap_err().to_string();
+    // The cloud is found by its name, so what is refused is the body that is not there.
+    let found = refused(4321);
+    assert!(found.contains("no body `none`"), "{found}");
+    let neither = refused(8765);
+    assert!(neither.contains("no point cloud `8765`"), "{neither}");
     std::fs::remove_dir_all(d).unwrap();
 }
 
