@@ -1,34 +1,34 @@
 {
   "en": {
-    "ui.plugin_waiting_rebuild": "Waiting for the design to finish rebuilding before the plugin runs...",
+    "ui.plugin_waiting_rebuild": "Waiting for the design to finish rebuilding before the plugin runs…",
     "ui.plugin_edited_while_waiting": "The design was edited while the plugin waited for it to finish rebuilding. Nothing was run: check the choices and run it again."
   },
   "de": {
-    "ui.plugin_waiting_rebuild": "Vor der Ausführung des Plugins wird auf den Neuaufbau der Konstruktion gewartet...",
+    "ui.plugin_waiting_rebuild": "Vor der Ausführung des Plugins wird auf den Neuaufbau der Konstruktion gewartet…",
     "ui.plugin_edited_while_waiting": "Die Konstruktion wurde bearbeitet, während das Plugin auf den Neuaufbau wartete. Nichts wurde ausgeführt: Prüfen Sie die Auswahl und starten Sie erneut."
   },
   "ko": {
-    "ui.plugin_waiting_rebuild": "플러그인 실행 전에 디자인 재생성이 끝나기를 기다리는 중...",
+    "ui.plugin_waiting_rebuild": "플러그인 실행 전에 디자인 재생성이 끝나기를 기다리는 중…",
     "ui.plugin_edited_while_waiting": "플러그인이 디자인 재생성을 기다리는 동안 디자인이 편집되었습니다. 아무것도 실행되지 않았습니다. 선택을 확인하고 다시 실행하세요."
   },
   "ar": {
-    "ui.plugin_waiting_rebuild": "في انتظار انتهاء إعادة بناء التصميم قبل تشغيل الإضافة...",
+    "ui.plugin_waiting_rebuild": "في انتظار انتهاء إعادة بناء التصميم قبل تشغيل الإضافة…",
     "ui.plugin_edited_while_waiting": "تم تعديل التصميم أثناء انتظار الإضافة لانتهاء إعادة البناء. لم يُشغَّل شيء: تحقق من الاختيارات ثم شغّلها مرة أخرى."
   },
   "he": {
-    "ui.plugin_waiting_rebuild": "ממתין לסיום בנייה מחדש של התכנון לפני הפעלת התוסף...",
+    "ui.plugin_waiting_rebuild": "ממתין לסיום בנייה מחדש של התכנון לפני הפעלת התוסף…",
     "ui.plugin_edited_while_waiting": "התכנון נערך בזמן שהתוסף המתין לסיום הבנייה מחדש. דבר לא הופעל: בדקו את הבחירות והפעילו שוב."
   },
   "ja": {
-    "ui.plugin_waiting_rebuild": "プラグインを実行する前に、デザインの再構築の完了を待っています...",
+    "ui.plugin_waiting_rebuild": "プラグインを実行する前に、デザインの再構築の完了を待っています…",
     "ui.plugin_edited_while_waiting": "プラグインが再構築の完了を待つ間にデザインが編集されました。何も実行されていません。選択内容を確認して、もう一度実行してください。"
   },
   "vi": {
-    "ui.plugin_waiting_rebuild": "Đang chờ thiết kế dựng lại xong trước khi chạy plugin...",
+    "ui.plugin_waiting_rebuild": "Đang chờ thiết kế dựng lại xong trước khi chạy plugin…",
     "ui.plugin_edited_while_waiting": "Thiết kế đã bị sửa trong khi plugin chờ dựng lại xong. Chưa chạy gì: hãy kiểm tra các lựa chọn rồi chạy lại."
   },
   "zh": {
-    "ui.plugin_waiting_rebuild": "正在等待设计重建完成后运行插件...",
+    "ui.plugin_waiting_rebuild": "正在等待设计重建完成后运行插件…",
     "ui.plugin_edited_while_waiting": "插件等待设计重建完成期间，设计已被编辑。未运行任何操作：请检查所做的选择后重新运行。"
   }
 }
