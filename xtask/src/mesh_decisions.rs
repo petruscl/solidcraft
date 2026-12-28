@@ -118,6 +118,10 @@ pub const SKIPPED_FUNCTIONS: &[(&str, &str)] = &[
         "mesh bodies: File > Package without history keeps a body the user chose as a mesh, as the mesh exports write it",
     ),
     ("crates/engine/src/cmd/plugin.rs:mesh", "a plugin's model.mesh export: a bounded copy of a body's display tessellation"),
+    ("crates/engine/src/cmd/point_cloud.rs:loose", "no mesh: the triangles of a point cloud's own complex"),
+    ("crates/engine/src/cmd/point_cloud.rs:merge", "no mesh: the triangles of a point cloud's own complex"),
+    ("crates/engine/src/cmd/point_cloud_export.rs:data", "no mesh: the triangles of a point cloud's own complex"),
+    ("crates/engine/src/cmd/point_cloud_export.rs:joined", "no mesh: the triangles of a point cloud's own complex"),
     (
         "crates/engine/src/cmd/sketch_inspect.rs:mesh_body_minimum_radii",
         "mesh bodies: normal-turn radius estimates for imported meshes; B-rep faces use exact surfaces",
