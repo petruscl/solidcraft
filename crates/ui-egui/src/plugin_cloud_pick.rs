@@ -361,6 +361,9 @@ fn frame(app: &mut SolveApp, panes: [(u64, ObjectId); 2]) {
 
 /// Draws the mode's markers over the view, numbered and colored by pair.
 pub(crate) fn paint(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
+    // Cut at this view's rectangle, as the points are: a mark past the divider of a split window
+    // must not show over the other half.
+    let painter = &painter.with_clip_rect(proj.rect);
     paint_selection(app, painter, proj);
     crate::point_cloud_fit_ui::paint(app, painter, proj);
     let Some(pick) = app.plugin_menu.cloud_pick.as_ref().filter(|p| p.session == app.session.uid) else { return };

@@ -17178,7 +17178,8 @@ fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: b
                 _ => None,
             };
             if let Some(p) = point.and_then(|point| proj.to_screen(point)) {
-                painter.circle(p, 4.0, t.sel_vertex, Stroke::new(1.5, t.sel_edge));
+                // A picked point past the divider of a split window stays in its own half.
+                painter.with_clip_rect(proj.rect).circle(p, 4.0, t.sel_vertex, Stroke::new(1.5, t.sel_edge));
             }
         }
     }
@@ -17187,7 +17188,7 @@ fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: b
         && !matches!(hit, Hit::PointCloudPoint { cloud, .. } if crate::plugin_cloud_pick::hidden_in_view(app, *cloud))
         && let Some(p) = proj.to_screen(*point)
     {
-        painter.circle(p, 4.5, t.hover_edge_halo, Stroke::new(1.5, t.hover_edge));
+        painter.with_clip_rect(proj.rect).circle(p, 4.5, t.hover_edge_halo, Stroke::new(1.5, t.hover_edge));
     }
 }
 
