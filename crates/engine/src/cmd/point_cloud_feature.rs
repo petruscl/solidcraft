@@ -285,19 +285,19 @@ fn fit_circle_2d(flat: &[P], drop: Outliers, floor: f64) -> Result<(Shape, Vec<b
 }
 
 /// Refuses a circle or cylinder (seen along its axis) that the points do not determine.
-fn determined(what: &str, flat: &[P], radius: f64, rms: f64, arc: f64, floor: f64) -> Result<()> {
+fn determined(what: &str, flat: &[P], radius: f64, rms: f64, arc: f64, floor: f64, edge_scatter: f64) -> Result<()> {
     let middle = math::centroid(flat);
     let reach = flat.iter().map(|p| norm(sub(*p, middle))).fold(0.0, f64::max);
     let line = math::principal(flat, middle).0[1].sqrt();
     if line <= 1.5 * rms + floor || !(radius > 0.0) || radius > 100.0 * reach {
         return refuse(format!("the points are too straight to give the radius of a {what}: select a longer arc"));
     }
-    if rms > 0.1 * radius {
+    if rms > 0.1 * radius + edge_scatter {
         return refuse(format!(
             "the points do not form a {what} (RMS {rms:.3} mm on a radius of {radius:.3} mm): select only that surface, check the plane or axis, or filter outliers"
         ));
     }
-    let depth = radius * (1.0 - (arc.min(360.0).to_radians() * 0.5).cos());
+    let depth = radius * (1.0 - cad_geom::det::cos(arc.min(360.0).to_radians() * 0.5));
     if arc < 180.0 && depth < 3.0 * rms {
         return refuse(format!(
             "the arc is about as deep as its noise ({depth:.3} mm against an RMS of {rms:.3} mm), so its radius cannot be told: select a longer arc"
@@ -473,7 +473,7 @@ fn stability(out: &mut PointCloudFitFeatureResult, found: &Found, radius: f64, a
     if arc < 90.0 {
         out.warnings.push(format!("the points cover only {arc:.0} degrees of arc: the radius and the center are poorly determined"));
         out.unstable = true;
-    } else if arc < 180.0 && radius * (1.0 - (arc.to_radians() * 0.5).cos()) < 10.0 * out.rms_mm {
+    } else if arc < 180.0 && radius * (1.0 - cad_geom::det::cos(arc.to_radians() * 0.5)) < 10.0 * out.rms_mm {
         out.warnings.push("the arc is shallow against its noise: check the radius".into());
         out.unstable = true;
     }
@@ -780,7 +780,10 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
         Shape::Circle { c, r } => {
             let inside = chosen(&found.measured, &found.used);
             let arc = math::circle_arc(&inside, c);
-            determined("circle", &inside, r, out.rms_mm, arc, floor)?;
+            // Points taken from the edge of a face stand up to a spacing apart across it: that much
+            // scatter is the sampling's, not a shape that is no circle.
+            let edge_scatter = out.boundary_points.map_or(0.0, |_| out.point_spacing_mm / 12f64.sqrt());
+            determined("circle", &inside, r, out.rms_mm, arc, floor, edge_scatter)?;
             stability(&mut out, &found, r, arc);
             let normal = out.circle.as_ref().map_or([0.0, 0.0, 1.0], |c| c.normal);
             let center = out.circle.as_ref().map_or(middle, |c| c.center);
@@ -805,7 +808,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
                     return refuse("the points are flat: fit a plane (or a circle for a rim), or select more of the curved wall");
                 }
             }
-            determined("cylinder", &math::flatten(&inside, a), r, out.rms_mm, arc, floor)?;
+            determined("cylinder", &math::flatten(&inside, a), r, out.rms_mm, arc, floor, 0.0)?;
             if arc < 10.0 {
                 return refuse("the points cover almost no arc of the cylinder: select more of the wall");
             }
