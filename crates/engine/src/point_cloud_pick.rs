@@ -79,7 +79,7 @@ pub fn pick_cloud_ray(
     }
     let dir = d.normalized()?;
     let (lo, ld) = cloud.local_ray(o, dir)?;
-    let filter = cloud.point_filter();
+    let filter = cloud.view_filter();
     let cap = max_depth.filter(|v| v.is_finite()).unwrap_or(f64::INFINITY);
     if cap < 0.0 {
         return None;
@@ -160,7 +160,7 @@ pub fn pick_cloud_screen(
     let b = b.max(0.0);
     let dir = d.normalized()?;
     let (lo, ld) = cloud.local_ray(o, dir)?;
-    let filter = cloud.point_filter();
+    let filter = cloud.view_filter();
     let cap = max_depth.filter(|v| v.is_finite()).unwrap_or(f64::INFINITY);
     if cap < 0.0 {
         return None;

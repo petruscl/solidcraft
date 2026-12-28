@@ -100,7 +100,7 @@ each kind over its own total: a dot counts 1, a segment its length, a triangle i
 
 A filter keeps the points whose property lies in a range (both ends included) or, for a
 property with named values, is one of a set of values. Only what every filter keeps is shown; a
-cloud has at most 8 filters, and the view applies the first 4. **Filter by** in the card adds
+cloud has at most 8 filters, and the view applies the first 4. Selecting, erasing, exporting, measuring loose pieces and noise, fitting shapes and clicking a point follow the view: what it shows can be taken, and what it hides is left as it is. **Filter by** in the card adds
 one over a property's whole span (or with all its named values); × removes it. Filters change
 what is drawn, never the points the design holds.
 

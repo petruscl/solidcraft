@@ -360,7 +360,7 @@ pub(super) fn components(s: &mut Session, p: &Value) -> Result<Value> {
     let front = front.map(|view| select_points::front_masks(&view, &shown));
     let mut worlds: Vec<(Vec<usize>, Vec<P>)> = Vec::new();
     for c in &clouds {
-        let filter = c.point_filter();
+        let filter = c.view_filter();
         let mut index = Vec::new();
         let mut points = Vec::new();
         for k in 0..c.len() {

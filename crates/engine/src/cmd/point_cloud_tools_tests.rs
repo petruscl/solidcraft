@@ -125,6 +125,30 @@ fn a_property_or_the_filters_become_a_selection_and_the_actions_count_hidden_poi
 }
 
 #[test]
+fn with_more_filters_than_the_view_applies_what_it_shows_is_what_is_taken() {
+    let d = dir("five-filters");
+    let mut s = Session::default();
+    let line: Vec<([f64; 3], f64)> = (0..10).map(|i| ([f64::from(i), 0.0, 0.0], 0.0)).collect();
+    insert(&mut s, &d, "scan", &line);
+    // The first four show x 0 to 7; the view does not apply the fifth, which keeps 0 to 3.
+    let filters = json!([
+        {"property": "x", "range": [0, 7]},
+        {"property": "y", "range": [-1, 1]},
+        {"property": "z", "range": [-1, 1]},
+        {"property": "x", "range": [0, 9]},
+        {"property": "x", "range": [0, 3]},
+    ]);
+    s.execute("pointcloud.edit", &json!({"cloud": "scan", "filters": filters})).unwrap();
+    assert_eq!(selected(&mut s, json!({"box": [[-99, -99, -99], [99, 99, 99]]})), 8);
+    let out = s.execute("pointcloud.apply_selection", &json!({"action": "erase"})).unwrap();
+    assert_eq!(out["erased"].as_u64(), Some(8), "{out}");
+    let cloud = &s.doc.point_clouds[0];
+    let left: Vec<f64> = (0..cloud.len()).filter_map(|i| cloud.world_point(i)).map(|p| p.x).collect();
+    assert_eq!(left, [8.0, 9.0], "what the view hid is left");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
 fn loose_pieces_are_listed_and_selected_and_never_deleted() {
     let d = dir("pieces");
     let mut s = Session::default();

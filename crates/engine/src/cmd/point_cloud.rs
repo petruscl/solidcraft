@@ -381,7 +381,7 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad(cmd, format!("`polygon` must be 3 to {MAX_OUTLINE} corners [x, y]")))?;
     let keep_inside = bool_(p, "keep").unwrap_or(false);
     let c = loose(s, i, cmd)?;
-    let filter = c.point_filter();
+    let filter = c.view_filter();
     // Only the points shown can be taken: a filtered-out one was not there to be drawn around.
     let keep: Vec<bool> = (0..c.len())
         .map(|k| {
@@ -709,7 +709,7 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
 /// Which points of `c` stay when `action` acts on the `marked` ones, and how many a filter hides
 /// among those it left alone (erase, keep) or took along (split).
 fn staying(c: &PointCloud, marked: &[bool], action: &str) -> (Vec<bool>, usize) {
-    let filter = c.point_filter();
+    let filter = c.view_filter();
     let mut hidden = 0;
     let keep = (0..c.len())
         .map(|k| {
@@ -835,7 +835,7 @@ fn denoise(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // What a filter hides serves as a neighbour, and is never taken for noise.
     let hidden: Vec<bool> = {
-        let filter = c.point_filter();
+        let filter = c.view_filter();
         (0..c.len()).map(|k| c.world_point(k).is_some_and(|w| !filter.keeps(k, w))).collect()
     };
     result.hidden_kept = hidden.iter().filter(|h| **h).count();
@@ -895,7 +895,7 @@ fn sample(s: &mut Session, p: &Value) -> Result<Value> {
             .ok_or_else(|| bad(cmd, format!("`max` must be a whole number from 1 to {MAX_SAMPLE}")))?,
     };
     let c = s.doc.point_clouds.get(i).ok_or_else(|| bad(cmd, "point cloud"))?;
-    let filter = c.point_filter();
+    let filter = c.view_filter();
     let kept: Vec<usize> = (0..c.len()).filter(|&k| c.world_point(k).is_some_and(|w| filter.keeps(k, w))).collect();
     let n = kept.len().min(max);
     let points = (0..n).filter_map(|k| kept.get(k * kept.len() / n)).filter_map(|&k| c.world_point(k)).map(|w| [w.x, w.y, w.z]).collect();

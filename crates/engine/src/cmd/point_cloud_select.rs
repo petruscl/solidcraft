@@ -167,7 +167,7 @@ pub(super) fn visible(view: &[f64; 16], points: &[[f64; 3]]) -> Vec<bool> {
 
 /// The points of `c` in the design that its filters keep, `None` for the others.
 fn kept(c: &PointCloud) -> Vec<Option<[f64; 3]>> {
-    let filter = c.point_filter();
+    let filter = c.view_filter();
     (0..c.len()).map(|k| c.world_point(k).filter(|w| filter.keeps(k, *w)).map(|w| [w.x, w.y, w.z])).collect()
 }
 
@@ -238,7 +238,7 @@ pub(super) fn matching(c: &PointCloud, property: &str, keep: &Keep, front: Optio
     let mut only = c.clone();
     only.filters = vec![solidcraft_doc::point_cloud::Filter { property: property.to_string(), keep: keep.clone() }];
     let mut within = takeable(c, front);
-    let filter = only.point_filter();
+    let filter = only.view_filter();
     for (k, w) in within.iter_mut().enumerate() {
         *w = *w && c.world_point(k).is_some_and(|p| filter.keeps(k, p));
     }
@@ -273,7 +273,7 @@ impl ScreenGrid {
             .iter()
             .map(|c| {
                 let mut cells: HashMap<(i32, i32), Vec<(u32, f32, f32)>> = HashMap::new();
-                let filter = c.point_filter();
+                let filter = c.view_filter();
                 let shows = front.as_ref().and_then(|f| f.get(&c.id));
                 for k in 0..c.len() {
                     if shows.is_some_and(|f| !f.get(k).copied().unwrap_or(false)) {

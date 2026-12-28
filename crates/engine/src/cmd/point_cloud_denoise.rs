@@ -376,7 +376,7 @@ pub(super) fn judge(points: &[P], asked: &[bool], radius: f64, max_error: f64, s
 
 /// Every point of `c` where it sits in the design, with its number and whether the filters keep it.
 pub(super) fn placed(c: &PointCloud) -> (Vec<usize>, Vec<P>, Vec<bool>) {
-    let filter = c.point_filter();
+    let filter = c.view_filter();
     let mut out = (Vec::new(), Vec::new(), Vec::new());
     for (k, w) in (0..c.len()).filter_map(|k| c.world_point(k).map(|w| (k, w))) {
         out.0.push(k);

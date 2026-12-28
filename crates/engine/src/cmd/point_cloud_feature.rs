@@ -96,7 +96,7 @@ fn gather(s: &Session, params: &PointCloudFitFeatureParams, raw: &Value) -> Resu
                 None => continue,
             },
         };
-        let filter = c.point_filter();
+        let filter = c.view_filter();
         for k in 0..c.len() {
             if marked.is_some_and(|m| !m.get(k).copied().unwrap_or(false)) {
                 continue;

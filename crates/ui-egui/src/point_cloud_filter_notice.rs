@@ -42,7 +42,7 @@ pub(crate) fn counts(app: &mut SolveApp, ctx: &egui::Context, id: ObjectId) -> O
     {
         return Some((k.shown, k.total));
     }
-    let filter = c.point_filter();
+    let filter = c.view_filter();
     let shown = (0..c.len()).filter(|&i| c.world_point(i).is_some_and(|w| filter.keeps(i, w))).count();
     let counted = Counted { cloud: id, data, placement, filters: c.filters.clone(), shown, total: c.len() };
     let result = (counted.shown, counted.total);

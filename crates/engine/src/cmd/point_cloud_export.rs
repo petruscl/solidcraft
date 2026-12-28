@@ -18,7 +18,7 @@ const CMD: &str = "pointcloud.export";
 /// what of the cloud cannot go in any file. `step` is told how many points have been gone through,
 /// every [`STEP_POINTS`] and at the end, and stops the work with its error.
 fn data(c: &PointCloud, scale: f64, step: &mut dyn FnMut(usize) -> Result<()>) -> Result<(CloudData, Vec<String>)> {
-    let filter = c.point_filter();
+    let filter = c.view_filter();
     let mut shown: Vec<bool> = Vec::with_capacity(c.len());
     let mut positions = Vec::new();
     let mut kept: Vec<usize> = Vec::new();
