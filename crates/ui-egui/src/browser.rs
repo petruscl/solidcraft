@@ -602,9 +602,9 @@ struct BodyRevealSource {
 }
 
 /// What is picked in the browser (parts, canvases, joints, motion links, a section, point clouds,
-/// timeline folders) and the timeline's Shift-click range start, parked with their design in its tab slot while another
-/// design is shown (#6990). They name things by numbers every design reuses, so another design
-/// must never see them; and a design shown only to draw its view window gives them back as they
+/// timeline folders), the timeline's Shift-click range start and the open Edit Point Cloud card, parked with
+/// their design in its tab slot while another design is shown (#6990). They name things by numbers every
+/// design reuses, so another design must never see them; and a design shown only to draw its view window gives them back as they
 /// were.
 #[derive(Default)]
 pub(crate) struct BrowserPicks {
@@ -620,6 +620,7 @@ pub(crate) struct BrowserPicks {
     cloud_anchor: Option<ObjectId>,
     cloud_export: Option<crate::point_cloud_export_ui::Dialog>,
     cloud_merge: Option<crate::point_cloud_merge_ui::Dialog>,
+    cloud_panel: Option<CloudPanel>,
 }
 
 /// The picks of the design shown until now, leaving none.
@@ -640,6 +641,7 @@ pub(crate) fn take_picks(app: &mut SolveApp) -> BrowserPicks {
         cloud_anchor: t.cloud_anchor.take(),
         cloud_export: t.cloud_export.take(),
         cloud_merge: t.cloud_merge.take(),
+        cloud_panel: t.cloud_panel.take(),
     }
 }
 
@@ -680,6 +682,7 @@ pub(crate) fn restore_picks(app: &mut SolveApp, picks: BrowserPicks) {
     t.cloud_merge = picks.cloud_merge;
     // These are this design's clouds: [`follow_cloud_picks`] must not drop them.
     t.clouds_of = Some((app.session.uid, app.session.document_id.clone()));
+    t.cloud_panel = picks.cloud_panel;
 }
 
 /// Pending presentation requests parked alongside their session in a bounded document slot.
