@@ -132,11 +132,9 @@ impl Shape {
 
     fn params(&self, free: Free) -> usize {
         match (self, free) {
-            (Shape::Plane { .. }, Free::All) => 3,
             (Shape::Plane { .. }, Free::FixedDirection) => 1,
-            (Shape::Circle { .. }, _) => 3,
             (Shape::Cylinder { .. }, Free::All) => 5,
-            (Shape::Cylinder { .. }, Free::FixedDirection) => 3,
+            _ => 3,
         }
     }
 
@@ -229,7 +227,7 @@ fn normal_equations(shape: &Shape, points: &[P], free: Free) -> ([[f64; MAX_PARA
 fn solve(mut a: [[f64; MAX_PARAMS]; MAX_PARAMS], mut b: Row, n: usize) -> Option<Row> {
     for k in 0..n {
         let pivot = (k..n).max_by(|&i, &j| a[i][k].abs().total_cmp(&a[j][k].abs()))?;
-        if !(a[pivot][k].abs() > 1e-300) {
+        if a[pivot][k].abs() <= 1e-300 || a[pivot][k].is_nan() {
             return None;
         }
         a.swap(k, pivot);
@@ -398,7 +396,7 @@ fn circle_through(a: P, b: P, c: P) -> Option<Shape> {
     let (bx, by, cx, cy) = (b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]);
     let d = 2.0 * (bx * cy - by * cx);
     let size = (bx * bx + by * by).max(cx * cx + cy * cy);
-    if !(d.abs() > 1e-9 * size) {
+    if d.abs() <= 1e-9 * size || d.is_nan() {
         return None;
     }
     let x = (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d;
@@ -500,16 +498,15 @@ fn cylinder_along(points: &[P], a: P, tries: usize) -> Option<(Shape, f64)> {
 pub fn search_cylinder(points: &[P], direction: Option<P>, normals: &[P], free: Free, stop: &dyn Fn() -> bool) -> Option<Shape> {
     let some = some_of(points, 600);
     let few = some_of(&some, 200);
-    let directions: Vec<P> = match direction {
-        Some(d) => vec![d],
-        None => {
-            let mut all = principal(&some, centroid(&some)).1.to_vec();
-            if normals.len() >= 3 {
-                all.push(principal(normals, [0.0; 3]).1[0]);
-            }
-            all.extend(sphere_directions());
-            all
+    let directions: Vec<P> = if let Some(d) = direction {
+        vec![d]
+    } else {
+        let mut all = principal(&some, centroid(&some)).1.to_vec();
+        if normals.len() >= 3 {
+            all.push(principal(normals, [0.0; 3]).1[0]);
         }
+        all.extend(sphere_directions());
+        all
     };
     let mut found: Vec<(Shape, f64)> = Vec::new();
     for a in directions {

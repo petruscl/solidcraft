@@ -8349,6 +8349,10 @@ impl Session {
                 }
             }
         }
+        // Commands that picked no cloud points leave a pick made while they ran as it is.
+        if prepared.computed.cloud_selection.revision == prepared.source.cloud_selection.revision {
+            prepared.computed.cloud_selection = self.cloud_selection.clone();
+        }
         let replies = prepared.steps.into_iter().map(|step| (step.id, step.reply)).collect();
         self.accept_computed(prepared.computed)?;
         for change in observations {
