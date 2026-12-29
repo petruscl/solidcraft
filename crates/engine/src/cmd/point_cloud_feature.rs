@@ -523,6 +523,9 @@ fn edge_warning(out: &mut PointCloudFitFeatureResult, pin: bool, gap: Option<f64
 /// above the noise of a scanner with the points nearer than that to a plane of their own, or normals
 /// along the axis, say they are a face.
 const WALL_NOISE_MM: f64 = 0.05;
+/// Points that are no flat face and lie off the circle by more than this share of its radius, and
+/// than the noise, are only asked about: a little of the face or a chamfer may be selected too.
+const WALL_RMS_SHARE: f64 = 0.02;
 const ALONG_AXIS: f64 = 0.8;
 /// A face stays this close to the plane fitted to itself, as a share of the RMS off the circle,
 /// however it is tilted against the axis; a wall is thicker than that along its height.
@@ -530,7 +533,7 @@ const FACE_THICKNESS: f64 = 0.6;
 
 /// Warns when the points fitted as a wall look like a flat face seen along the axis, whose
 /// "circle" or "cylinder" runs through the middle of the face and is not its hole or pin.
-fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Given, axis: P, radius: f64, instead: &str) {
+fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Given, axis: P, radius: f64, (shape, instead): (&str, &str)) {
     let (mut along, mut n) = (0.0, 0usize);
     let mut points = Vec::new();
     for (used, &i) in found.used.iter().zip(&found.fitted) {
@@ -555,6 +558,9 @@ fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Giv
     } else if thick {
         format!("they lie {:.3} mm (RMS) off a circle of radius {radius:.3} mm", out.rms_mm)
     } else {
+        if out.rms_mm > WALL_NOISE_MM && out.rms_mm > WALL_RMS_SHARE * radius {
+            out.warnings.push(format!("the points lie {:.3} mm (RMS) off the {shape}: check that only the wall is selected", out.rms_mm));
+        }
         return;
     };
     out.warnings.push(format!("the points may be a flat face, not the wall of a hole or pin ({why}): {instead} to fit the edge of the face"));
@@ -852,7 +858,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
             if out.boundary_points.is_some() {
                 edge_warning(&mut out, params.side == Some(CloudFitSide::Pin), edge_gap);
             } else {
-                wall_warning(&mut out, &found, &given, normal, r, "set `sampling` (Sampling) to Edge");
+                wall_warning(&mut out, &found, &given, normal, r, ("circle", "set `sampling` (Sampling) to Edge"));
             }
             if params.plane.is_some() && params.axis.is_some() {
                 out.warnings.push("`axis` was not used: the circle lies in the `plane` given".into());
@@ -873,7 +879,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
                 return refuse("the points cover almost no arc of the cylinder: select more of the wall");
             }
             stability(&mut out, &found, r, arc);
-            wall_warning(&mut out, &found, &given, a, r, "fit a circle with `sampling` (Sampling) set to Edge");
+            wall_warning(&mut out, &found, &given, a, r, ("cylinder", "fit a circle with `sampling` (Sampling) set to Edge"));
             let along = inside.iter().map(|p| dot(sub(*p, c), a)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), t| (l.min(t), h.max(t)));
             let at = |t: f64| add(middle, add(c, scale(a, t)));
             let error = math::direction_error(&found.shape, &inside, found.free);

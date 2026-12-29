@@ -923,13 +923,34 @@ fn a_tilted_face_ring_is_not_taken_for_a_wall() {
 
 #[test]
 fn a_small_noisy_hole_in_a_thin_plate_is_not_taken_for_a_face() {
-    // 0.1 mm of noise on holes of radius 1 and 2 through a 1 mm plate.
-    for radius in [1.0, 2.0] {
-        let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], radius, 360.0, 1.0, 800, 0.1, &mut Rng(197));
+    // Holes of radius 1 and 2 through a 1 mm plate, with noise under a tenth of the small radius,
+    // above which no circle is given at all.
+    for (radius, sigma) in [(1.0, 0.08), (2.0, 0.1)] {
+        let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], radius, 360.0, 1.0, 800, sigma, &mut Rng(197));
         let mut s = session(&format!("thin-{radius}"), &points);
         for kind in ["circle", "cylinder"] {
             let r = fit(&mut s, json!({"kind": kind, "axis": {"direction": [0, 0, 1], "fixed": true}}));
-            assert!(!warned(&r, "may be a flat face"), "{r}");
+            assert!(!warned(&r, "may be a flat face") && r["unstable"] != true, "{r}");
+        }
+    }
+}
+
+#[test]
+fn a_wall_selected_with_more_than_the_wall_is_asked_about() {
+    let center = [3.0, 4.0, 1.0];
+    // A wall 5 mm deep, sparsely scanned, with 1 mm of the face about its top.
+    let mut with_face = cylinder([3.0, 4.0, -1.5], [0.0, 0.0, 1.0], 5.0, 360.0, 5.0, 880, 0.1, &mut Rng(199));
+    with_face.extend(annulus(5.0, 6.0, 720, 211));
+    // Only the 1 mm chamfer at 45 degrees.
+    let chamfer: Vec<P> =
+        annulus(5.0, 6.0, 800, 223).into_iter().map(|[x, y, z]| [x, y, z + (x - center[0]).det_hypot(y - center[1]) - 6.0]).collect();
+    let clean = thin_wall(41, 0.8);
+    for (test, points, asked) in [("with-face", with_face, true), ("chamfer", chamfer, true), ("clean", clean, false)] {
+        let mut s = session(test, &points);
+        for kind in ["circle", "cylinder"] {
+            let r = fit(&mut s, json!({"kind": kind, "axis": {"direction": [0, 0, 1], "fixed": true}}));
+            assert_eq!(warned(&r, "check that only the wall is selected"), asked, "{test} {kind}: {r}");
+            assert!(!warned(&r, "may be a flat face") && r["unstable"] != true, "{test} {kind}: {r}");
         }
     }
 }
