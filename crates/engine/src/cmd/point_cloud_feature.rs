@@ -530,8 +530,8 @@ const ALONG_AXIS: f64 = 0.8;
 const FACE_SPREAD: f64 = 0.5;
 
 /// Warns when the points fitted as a wall look like a flat face seen along the axis, whose
-/// "circle" runs through the middle of the face and is not its hole or pin.
-fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Given, axis: P, radius: f64) {
+/// "circle" or "cylinder" runs through the middle of the face and is not its hole or pin.
+fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Given, axis: P, radius: f64, instead: &str) {
     let (mut along, mut n) = (0.0, 0usize);
     let mut heights = Vec::new();
     for (used, &i) in found.used.iter().zip(&found.fitted) {
@@ -560,9 +560,7 @@ fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Giv
     } else {
         return;
     };
-    out.warnings.push(format!(
-        "the points may be a flat face, not the wall of a hole or pin ({why}): set `sampling` (Sampling) to Edge to fit the edge of the face"
-    ));
+    out.warnings.push(format!("the points may be a flat face, not the wall of a hole or pin ({why}): {instead} to fit the edge of the face"));
     out.unstable = true;
 }
 
@@ -851,7 +849,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
             if out.boundary_points.is_some() {
                 edge_warning(&mut out, params.side == Some(CloudFitSide::Pin), edge_gap);
             } else {
-                wall_warning(&mut out, &found, &given, normal, r);
+                wall_warning(&mut out, &found, &given, normal, r, "set `sampling` (Sampling) to Edge");
             }
             if params.plane.is_some() && params.axis.is_some() {
                 out.warnings.push("`axis` was not used: the circle lies in the `plane` given".into());
@@ -872,6 +870,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
                 return refuse("the points cover almost no arc of the cylinder: select more of the wall");
             }
             stability(&mut out, &found, r, arc);
+            wall_warning(&mut out, &found, &given, a, r, "fit a circle with `sampling` (Sampling) set to Edge");
             let along = inside.iter().map(|p| dot(sub(*p, c), a)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), t| (l.min(t), h.max(t)));
             let at = |t: f64| add(middle, add(c, scale(a, t)));
             let error = math::direction_error(&found.shape, &inside, found.free);

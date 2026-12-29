@@ -889,6 +889,18 @@ fn a_narrow_face_ring_about_a_large_hole_is_not_taken_for_its_wall() {
 }
 
 #[test]
+fn a_cylinder_of_a_fixed_axis_on_a_flat_ring_is_warned_about() {
+    let mut s = session("ring-cylinder", &ring(5.0, 7.0));
+    let r = fit(&mut s, json!({"kind": "cylinder", "axis": {"direction": [0, 0, 1], "fixed": true}}));
+    assert!(warned(&r, "may be a flat face") && warned(&r, "Edge"), "{r}");
+    assert_eq!(r["unstable"], true, "{r}");
+    // A short, noisy wall of a hole is no face.
+    let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], 5.0, 360.0, 0.8, 800, 0.05, &mut Rng(181));
+    let r = fit(&mut session("wall-cylinder", &points), json!({"kind": "cylinder", "axis": {"direction": [0, 0, 1], "fixed": true}}));
+    assert!(!warned(&r, "may be a flat face"), "{r}");
+}
+
+#[test]
 fn a_noisy_wall_and_a_small_one_are_not_taken_for_a_face() {
     for (radius, sigma, height) in [(5.0, 0.05, 0.8), (1.0, 0.03, 0.8), (0.5, 0.02, 0.8), (20.0, 0.1, 1.0), (50.0, 0.2, 2.0)] {
         let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], radius, 360.0, height, 800, sigma, &mut Rng(149));
