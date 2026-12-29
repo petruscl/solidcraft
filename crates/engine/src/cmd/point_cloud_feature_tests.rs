@@ -824,15 +824,18 @@ fn ring(inner: f64, outer: f64) -> Vec<P> {
 fn a_flat_ring_fitted_as_a_wall_is_warned_about_and_marked_unstable() {
     for (outer, radius) in [(7.0, 6.0), (6.0, 5.5)] {
         let mut s = session(&format!("ring-{outer}"), &ring(5.0, outer));
-        for p in [
-            json!({"kind": "circle", "plane": "XY"}),
-            json!({"kind": "circle", "axis": {"direction": [0, 0, 1], "fixed": true}}),
-            json!({"kind": "circle"}),
-        ] {
-            let r = fit(&mut s, p);
+        let marked = |r: &Value| {
             assert!((r["circle"]["radius"].as_f64().unwrap() - radius).abs() < 0.2, "{r}");
-            assert!(warned(&r, "may be a flat face") && warned(&r, "Edge"), "{r}");
+            assert!(warned(r, "may be a flat face") && warned(r, "Edge"), "{r}");
             assert_eq!(r["unstable"], true, "{r}");
+        };
+        for p in [json!({"kind": "circle", "plane": "XY"}), json!({"kind": "circle", "axis": {"direction": [0, 0, 1], "fixed": true}})] {
+            marked(&fit(&mut s, p));
+        }
+        // With no plane or axis the face may be seen edge-on: refused, never a radius unwarned.
+        match s.execute("pointcloud.fit_feature", &json!({"kind": "circle", "box": ALL})) {
+            Ok(r) => marked(&r),
+            Err(e) => assert!(e.to_string().contains("too straight"), "{e}"),
         }
     }
 }
