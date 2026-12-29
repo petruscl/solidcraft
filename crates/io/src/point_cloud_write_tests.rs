@@ -25,7 +25,7 @@ fn every_format_is_read_back_with_the_same_points_and_the_normals_it_holds() {
         let read = crate::read_point_cloud(&bytes, &name, 1.0, 5000).unwrap();
         assert!(read.warnings.is_empty(), "{name}: {:?}", read.warnings);
         assert_eq!(read.points.len() / 3, 1500, "{name}");
-        for (i, (p, q)) in read.points.chunks_exact(3).zip(&written.positions).enumerate() {
+        for (i, (p, q)) in read.points.as_chunks::<3>().0.iter().zip(&written.positions).enumerate() {
             let at = [read.origin.x, read.origin.y, read.origin.z];
             for k in 0..3 {
                 assert!((at[k] + f64::from(p[k]) - q[k]).abs() < 1e-3, "{name} point {i}");
