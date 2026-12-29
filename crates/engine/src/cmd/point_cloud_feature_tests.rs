@@ -865,10 +865,33 @@ fn a_flat_ring_fitted_as_a_wall_is_warned_about_and_marked_unstable() {
     }
 }
 
+/// `n` points at random on a flat ring from `inner` to `outer`, with 0.005 mm of noise.
+fn annulus(inner: f64, outer: f64, n: usize, seed: u64) -> Vec<P> {
+    let mut rng = Rng(seed);
+    (0..n)
+        .map(|_| {
+            let r = (inner * inner + rng.uniform() * (outer * outer - inner * inner)).sqrt();
+            let a = rng.uniform() * std::f64::consts::TAU;
+            add([3.0, 4.0, 1.0], [r * a.det_cos(), r * a.det_sin(), rng.gauss(0.005)])
+        })
+        .collect()
+}
+
+#[test]
+fn a_narrow_face_ring_about_a_large_hole_is_not_taken_for_its_wall() {
+    // RMS 0.37 mm, under 2% of its radius of 20.66 mm, with no spread along the axis.
+    let mut s = session("narrow-ring", &annulus(20.0, 21.3, 4000, 179));
+    for p in [json!({"kind": "circle", "plane": "XY"}), json!({"kind": "circle", "axis": {"direction": [0, 0, 1], "fixed": true}})] {
+        let r = fit(&mut s, p);
+        assert!(warned(&r, "may be a flat face") && warned(&r, "Edge"), "{r}");
+        assert_eq!(r["unstable"], true, "{r}");
+    }
+}
+
 #[test]
 fn a_noisy_wall_and_a_small_one_are_not_taken_for_a_face() {
-    for (radius, sigma) in [(5.0, 0.05), (1.0, 0.03), (0.5, 0.02)] {
-        let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], radius, 360.0, 0.8, 800, sigma, &mut Rng(149));
+    for (radius, sigma, height) in [(5.0, 0.05, 0.8), (1.0, 0.03, 0.8), (0.5, 0.02, 0.8), (20.0, 0.1, 1.0), (50.0, 0.2, 2.0)] {
+        let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], radius, 360.0, height, 800, sigma, &mut Rng(149));
         let r = fit(&mut session(&format!("wall-{radius}"), &points), json!({"kind": "circle", "axis": {"direction": [0, 0, 1]}}));
         assert!(!warned(&r, "may be a flat face"), "{r}");
     }
