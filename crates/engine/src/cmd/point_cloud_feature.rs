@@ -519,27 +519,26 @@ fn edge_warning(out: &mut PointCloudFitFeatureResult, pin: bool, gap: Option<f64
     ));
 }
 
-/// Points of a wall lie on its circle, spread along its axis, with normals across it. An RMS above
-/// the noise of a scanner that is also above this share of the radius, or large against that spread,
-/// or normals along the axis, say they are a face.
-const WALL_RMS_SHARE: f64 = 0.02;
+/// Points of a wall lie on its circle, on a curved surface, with normals across its axis. An RMS
+/// above the noise of a scanner with the points nearer than that to a plane of their own, or normals
+/// along the axis, say they are a face.
 const WALL_NOISE_MM: f64 = 0.05;
 const ALONG_AXIS: f64 = 0.8;
-/// A face seen along its normal spreads along the axis by its noise alone, under this share of the
-/// RMS off the circle.
-const FACE_SPREAD: f64 = 0.5;
+/// A face stays this close to the plane fitted to itself, as a share of the RMS off the circle,
+/// however it is tilted against the axis; a wall is thicker than that along its height.
+const FACE_THICKNESS: f64 = 0.6;
 
 /// Warns when the points fitted as a wall look like a flat face seen along the axis, whose
 /// "circle" or "cylinder" runs through the middle of the face and is not its hole or pin.
 fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Given, axis: P, radius: f64, instead: &str) {
     let (mut along, mut n) = (0.0, 0usize);
-    let mut heights = Vec::new();
+    let mut points = Vec::new();
     for (used, &i) in found.used.iter().zip(&found.fitted) {
         if !*used {
             continue;
         }
         if let Some(at) = given.at.get(i) {
-            heights.push(dot(*at, axis));
+            points.push(*at);
         }
         if let Some(normal) = given.normals.get(i)
             && norm(*normal) >= 0.5
@@ -548,11 +547,9 @@ fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Giv
             n += 1;
         }
     }
-    let count = heights.len().max(1) as f64;
-    let mean = heights.iter().sum::<f64>() / count;
-    let spread = (heights.iter().map(|h| (h - mean) * (h - mean)).sum::<f64>() / count).sqrt();
+    let thickness = math::principal(&points, math::centroid(&points)).0[0].sqrt();
     let flat = n > 0 && along / n as f64 > ALONG_AXIS;
-    let thick = out.rms_mm > WALL_NOISE_MM && (out.rms_mm > WALL_RMS_SHARE * radius || spread < FACE_SPREAD * out.rms_mm);
+    let thick = out.rms_mm > WALL_NOISE_MM && thickness < FACE_THICKNESS * out.rms_mm;
     let why = if flat {
         "their normals run along the axis".to_string()
     } else if thick {

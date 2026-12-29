@@ -906,6 +906,35 @@ fn a_cylinder_of_a_fixed_axis_on_a_flat_ring_is_warned_about() {
 }
 
 #[test]
+fn a_tilted_face_ring_is_not_taken_for_a_wall() {
+    // Tilted 1 degree about Y through its centre: it spreads 0.25 mm along the axis given.
+    let (sin, cos) = (1f64.to_radians().det_sin(), 1f64.to_radians().det_cos());
+    let tilted: Vec<P> = annulus(20.0, 21.0, 4000, 191)
+        .into_iter()
+        .map(|[x, y, z]| [3.0 + (x - 3.0) * cos + (z - 1.0) * sin, y, 1.0 - (x - 3.0) * sin + (z - 1.0) * cos])
+        .collect();
+    let mut s = session("tilted-ring", &tilted);
+    for p in [json!({"kind": "circle", "plane": "XY"}), json!({"kind": "circle", "axis": {"direction": [0, 0, 1], "fixed": true}})] {
+        let r = fit(&mut s, p);
+        assert!(warned(&r, "may be a flat face") && warned(&r, "Edge"), "{r}");
+        assert_eq!(r["unstable"], true, "{r}");
+    }
+}
+
+#[test]
+fn a_small_noisy_hole_in_a_thin_plate_is_not_taken_for_a_face() {
+    // 0.1 mm of noise on holes of radius 1 and 2 through a 1 mm plate.
+    for radius in [1.0, 2.0] {
+        let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], radius, 360.0, 1.0, 800, 0.1, &mut Rng(197));
+        let mut s = session(&format!("thin-{radius}"), &points);
+        for kind in ["circle", "cylinder"] {
+            let r = fit(&mut s, json!({"kind": kind, "axis": {"direction": [0, 0, 1], "fixed": true}}));
+            assert!(!warned(&r, "may be a flat face"), "{r}");
+        }
+    }
+}
+
+#[test]
 fn a_noisy_wall_and_a_small_one_are_not_taken_for_a_face() {
     for (radius, sigma, height) in [(5.0, 0.05, 0.8), (1.0, 0.03, 0.8), (0.5, 0.02, 0.8), (20.0, 0.1, 1.0), (50.0, 0.2, 2.0)] {
         let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], radius, 360.0, height, 800, sigma, &mut Rng(149));
