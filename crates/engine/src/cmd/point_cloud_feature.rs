@@ -302,6 +302,10 @@ fn determined(what: &str, flat: &[P], radius: f64, rms: f64, arc: f64, floor: f6
     Ok(())
 }
 
+/// How far from its edge a face's density is taken, in point spacings: scan lines may lie ten
+/// times as far apart as the points along them.
+const EDGE_BAND: f64 = 20.0;
+
 /// The circle that bounds a face.
 struct Edge {
     /// The indices of the boundary points.
@@ -341,7 +345,7 @@ fn fit_edge(flat: &[P], spacing: f64, drop: Outliers, inner: bool, floor: f64) -
     }
     match found {
         Some((points, shape, used, sectors)) => {
-            let gap = math::edge_gap(flat, middle, radius, sectors, 5.0 * spacing, inner);
+            let gap = math::edge_gap(flat, middle, radius, sectors, EDGE_BAND * spacing, inner);
             Ok(Edge { points, shape, used, gap })
         }
         None => refuse("no boundary was found: select the face all around the hole, or the end of the pin"),

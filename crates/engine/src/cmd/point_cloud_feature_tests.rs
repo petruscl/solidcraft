@@ -754,7 +754,8 @@ fn a_hole_small_against_the_spacing_is_still_within_what_is_told() {
 
 /// A face 16 mm square about a hole (`pin` false), or the end of a pin, of `radius`, about 25
 /// points per mm2 in one of four layouts: a 0.2 mm grid, points at random, scan lines 0.4 mm apart
-/// with points 0.1 mm along them, or two such passes crossed (twice as dense).
+/// with points 0.1 mm along them, two such passes crossed (twice as dense), or lines ten times as
+/// far apart as their points (0.5 and 0.05 mm, 40 points per mm2).
 fn layout(kind: &str, radius: f64, pin: bool, seed: u64) -> Vec<P> {
     let mut rng = Rng(seed);
     let half = if pin { radius } else { 8.0 };
@@ -774,10 +775,11 @@ fn layout(kind: &str, radius: f64, pin: bool, seed: u64) -> Vec<P> {
             }
         }
         _ => {
+            let (along, apart) = if kind == "wide" { (0.05, 0.5) } else { (0.1, 0.4) };
             for pass in 0..if kind == "crossed" { 2 } else { 1 } {
-                for i in 0..(2.0 * half / 0.1) as usize + 1 {
-                    for j in 0..(2.0 * half / 0.4) as usize + 1 {
-                        let p = [-half + (i as f64 + phase.0) * 0.1, -half + (j as f64 + phase.1) * 0.4 + rng.gauss(0.002)];
+                for i in 0..(2.0 * half / along) as usize + 1 {
+                    for j in 0..(2.0 * half / apart) as usize + 1 {
+                        let p = [-half + (i as f64 + phase.0) * along, -half + (j as f64 + phase.1) * apart + rng.gauss(0.002)];
                         flat.push(if pass == 0 { p } else { [p[1], p[0]] });
                     }
                 }
@@ -795,7 +797,7 @@ fn layout(kind: &str, radius: f64, pin: bool, seed: u64) -> Vec<P> {
 
 #[test]
 fn the_error_told_of_a_circle_by_the_edge_holds_the_truth_however_the_face_was_scanned() {
-    for kind in ["grid", "random", "lines", "crossed"] {
+    for kind in ["grid", "random", "lines", "crossed", "wide"] {
         for (radius, pin) in [(2.0, false), (5.0, false), (5.0, true)] {
             for seed in [131, 137, 139] {
                 let side = if pin { "pin" } else { "hole" };
@@ -805,14 +807,37 @@ fn the_error_told_of_a_circle_by_the_edge_holds_the_truth_however_the_face_was_s
                 let off = r["circle"]["radius"].as_f64().unwrap() - radius;
                 let told = r["radius_std_error_mm"].as_f64().unwrap();
                 println!("LAYOUT | {kind} | {side} {radius} seed {seed} | off {off:.5} | told {told:.5}");
-                // Within what is told, which stays under half a millimetre at this density.
-                assert!(off.abs() <= told && told < 0.5, "{kind} {side} {radius} {seed}: {off} against {told}: {r}");
+                // Within what is told, which stays under 0.7 mm at these densities.
+                assert!(off.abs() <= told && told < 0.7, "{kind} {side} {radius} {seed}: {off} against {told}: {r}");
                 let center = sub(vec(&r["circle"]["center"]), [3.0, 4.0, 1.0]);
                 let told = r["center_std_error_mm"].as_f64().unwrap();
                 assert!(center[0].det_hypot(center[1]) <= told, "{kind} {side} {radius} {seed}: center {center:?} against {told}: {r}");
             }
         }
     }
+}
+
+#[test]
+fn the_error_of_an_edge_circle_holds_on_a_narrow_face_and_on_one_scanned_unevenly() {
+    for (kind, seed) in [("grid", 151), ("random", 157), ("lines", 163)] {
+        // A face 1 mm wide: the density is taken over the face there is, not beyond it.
+        let narrow: Vec<P> = layout(kind, 5.0, false, seed).into_iter().filter(|p| (p[0] - 3.0).det_hypot(p[1] - 4.0) <= 6.0).collect();
+        let mut s = session(&format!("narrow-{kind}"), &narrow);
+        let r = fit(&mut s, json!({"kind": "circle", "sampling": "edge", "side": "hole"}));
+        let off = r["circle"]["radius"].as_f64().unwrap() - 5.0;
+        let told = r["radius_std_error_mm"].as_f64().unwrap();
+        println!("NARROW | {kind} | off {off:.5} | told {told:.5}");
+        assert!(off.abs() <= told && told < 0.6, "{kind}: {off} against {told}: {r}");
+    }
+    // One half of the face with a quarter of the points of the other.
+    let mut rng = Rng(167);
+    let uneven: Vec<P> =
+        layout("random", 5.0, false, 173).into_iter().filter(|p| p[0] < 3.0 || rng.uniform() < 0.25).collect();
+    let r = fit(&mut session("uneven", &uneven), json!({"kind": "circle", "sampling": "edge", "side": "hole"}));
+    let off = r["circle"]["radius"].as_f64().unwrap() - 5.0;
+    let told = r["radius_std_error_mm"].as_f64().unwrap();
+    println!("UNEVEN | off {off:.5} | told {told:.5}");
+    assert!(off.abs() <= told && told < 1.5, "{off} against {told}: {r}");
 }
 
 /// A flat ring from `inner` to `outer`, 25 points per mm2.
