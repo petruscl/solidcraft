@@ -210,7 +210,8 @@ pub(crate) struct Field {
     pub(crate) edited: bool,
     prefilled: bool,
     pub(crate) grant_read: bool,
-    /// Actual folder interaction, separate from stored values protected as edits.
+    /// The person picked or typed this folder in the window: stored, prefilled and scripted values
+    /// count as edits, never as this.
     folder_chosen: bool,
     controls: Option<Map<String, Value>>,
     hook: Option<solidcraft_engine::plugin::dialog::FieldPatch>,
@@ -2561,7 +2562,8 @@ fn retain_edits(fields: &mut [(Field, Input)], previous: &[(Field, Input)]) {
         if let Some(value) = retained {
             *input = value;
             field.edited = old.edited;
-            field.folder_chosen = old.folder_chosen;
+            // Only a folder field asks for a choice, so only one can hand it on.
+            field.folder_chosen = old.folder_chosen && old.grant_read;
         }
     }
 }
@@ -4169,8 +4171,11 @@ fn body(
                             }
                         }
                     });
-                    field.edited |= row_edited || *input != before;
-                    field.folder_chosen |= row_edited || *input != before;
+                    if row_edited || *input != before {
+                        field.edited = true;
+                        // The folder the field names now is the person's pick only if they put it there.
+                        field.folder_chosen = !app.scripted_input;
+                    }
                     if matches!(input, Input::Selection(_)) {
                         picks += 1;
                     }
