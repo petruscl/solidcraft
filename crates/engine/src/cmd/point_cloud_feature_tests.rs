@@ -566,7 +566,7 @@ fn pin_end() -> Vec<P> {
 fn a_circle_by_the_edge_says_which_way_it_errs_and_its_standard_error_holds_the_truth() {
     for (side, points, sense) in [("hole", face_around_hole([3.0, 4.0, 1.0]), "a hole reads larger"), ("pin", pin_end(), "a pin reads smaller")] {
         let r = fit(&mut session(&format!("edge-{side}"), &points), json!({"kind": "circle", "sampling": "edge", "side": side}));
-        assert!(warned(&r, sense) && warned(&r, "half the point spacing"), "{r}");
+        assert!(warned(&r, sense) && warned(&r, "how dense the points are"), "{r}");
         let off = r["circle"]["radius"].as_f64().unwrap() - 5.0;
         let told = r["radius_std_error_mm"].as_f64().unwrap();
         println!("EDGE | {side} | radius off {off:.5} | told {told:.5}");
@@ -574,7 +574,7 @@ fn a_circle_by_the_edge_says_which_way_it_errs_and_its_standard_error_holds_the_
         assert!(if side == "hole" { off > 0.0 } else { off < 0.0 }, "{r}");
     }
     let wall = fit(&mut session("edge-wall", &thin_wall(41, 0.8)), json!({"kind": "circle"}));
-    assert!(!warned(&wall, "half the point spacing"), "{wall}");
+    assert!(!warned(&wall, "how dense the points are"), "{wall}");
 }
 
 #[test]
@@ -636,6 +636,9 @@ fn an_explicit_plane_places_the_center_on_it_and_a_direction_keeps_the_height() 
     let named = fit(&mut s, json!({"kind": "circle", "plane": "XY"}));
     assert!(named["circle"]["center"][2].as_f64().unwrap().abs() < 1e-9, "{named}");
     let along = fit(&mut s, json!({"kind": "circle", "plane": {"normal": [0, 0, 1]}}));
+    assert!(!warned(&named, "was not used"), "{named}");
+    let both = fit(&mut s, json!({"kind": "circle", "plane": "XY", "axis": {"direction": [1, 0, 0]}}));
+    assert!(warned(&both, "`axis` was not used"), "{both}");
     assert!((along["circle"]["center"][2].as_f64().unwrap() - 50.0).abs() < 0.1, "{along}");
 }
 
@@ -670,10 +673,14 @@ fn the_axis_circle_and_center_made_lie_where_the_fit_is_also_in_a_moved_componen
     use solidcraft_doc::construct::ConstructGeom;
     let center = [12.0, -7.0, 5.0];
     for moved in [false, true] {
-        for (kind, create) in [("cylinder", "axis"), ("circle", "point"), ("circle", "sketch")] {
+        for (kind, create) in [("cylinder", "axis"), ("circle", "point"), ("circle", "sketch"), ("plane", "plane")] {
             let mut rng = Rng(109);
             let height = if kind == "cylinder" { 20.0 } else { 0.0 };
-            let points = cylinder(center, AXIS, 8.0, 360.0, height, 800, 0.0, &mut rng);
+            let points = if kind == "plane" {
+                plane(center, AXIS, [40.0, 30.0], 800, 0.0, &mut rng)
+            } else {
+                cylinder(center, AXIS, 8.0, 360.0, height, 800, 0.0, &mut rng)
+            };
             let mut s = session(&format!("made-{moved}-{create}"), &points);
             if moved {
                 in_a_moved_component(&mut s);
@@ -688,6 +695,11 @@ fn the_axis_circle_and_center_made_lie_where_the_fit_is_also_in_a_moved_componen
                 ("axis", Some(ConstructGeom::Axis { origin, dir })) => {
                     assert!(off_axis([origin.x, origin.y, origin.z], center, AXIS) < 1e-5, "{what}");
                     assert!(between([dir.x, dir.y, dir.z], AXIS) < 1e-4, "{what}");
+                }
+                ("plane", Some(ConstructGeom::Plane(p))) => {
+                    let (x, y) = ([p.x.x, p.x.y, p.x.z], [p.y.x, p.y.y, p.y.z]);
+                    assert!(dot(sub([p.origin.x, p.origin.y, p.origin.z], center), unit(AXIS)).abs() < 1e-5, "{what}");
+                    assert!(between(cross(x, y), AXIS).min(between(cross(y, x), AXIS)) < 1e-4, "{what}");
                 }
                 ("point", Some(ConstructGeom::Point(p))) => assert!(len(sub([p.x, p.y, p.z], center)) < 1e-5, "{what}: {p:?}"),
                 ("sketch", None) => {
@@ -726,23 +738,133 @@ fn a_direction_no_face_lies_near_fits_the_face_there_is_and_says_so() {
 }
 
 #[test]
-fn a_hole_small_against_the_spacing_is_known_to_a_whole_spacing() {
+fn a_hole_small_against_the_spacing_is_still_within_what_is_told() {
     for radius in [0.5, 1.0] {
         let points = face_around([3.0, 4.0, 1.0], radius);
         let r = fit(&mut session(&format!("small-{radius}"), &points), json!({"kind": "circle", "sampling": "edge", "side": "hole"}));
         let off = r["circle"]["radius"].as_f64().unwrap() - radius;
         let told = r["radius_std_error_mm"].as_f64().unwrap();
-        let spacing = r["point_spacing_mm"].as_f64().unwrap();
-        println!("SMALL | radius {radius} | off {off:.5} | told {told:.5} | spacing {spacing:.5}");
-        // A whole spacing is said under 5 of the spacings measured, half from there on: the
-        // jittered grid measures a little under its 0.2 mm, so 1 mm stands above 5 of them.
-        let small = radius < 5.0 * spacing;
-        assert_eq!(small, radius < 0.75, "{spacing}");
-        let (words, share) = if small { ("about one point spacing", 1.0) } else { ("about half the point spacing", 0.5) };
-        assert!(warned(&r, words) && warned(&r, "a hole reads larger"), "{r}");
-        assert!(told >= share * spacing, "{told} is under {share} of a spacing of {spacing}: {r}");
-        assert!(off.abs() <= told, "{off} is beyond the {told} told: {r}");
+        println!("SMALL | radius {radius} | off {off:.5} | told {told:.5}");
+        assert!(warned(&r, "how dense the points are") && warned(&r, "a hole reads larger"), "{r}");
+        // 25 points per mm2 on 16 sectors: a gap of 1 / (25 x 2 pi r / 16), r the radius found,
+        // is 0.16 mm at 0.6 mm and 0.1 mm at 1 mm, told twice over.
+        assert!(off.abs() <= told && told < 0.5, "{off} against the {told} told: {r}");
     }
+}
+
+/// A face 16 mm square about a hole (`pin` false), or the end of a pin, of `radius`, about 25
+/// points per mm2 in one of four layouts: a 0.2 mm grid, points at random, scan lines 0.4 mm apart
+/// with points 0.1 mm along them, or two such passes crossed (twice as dense).
+fn layout(kind: &str, radius: f64, pin: bool, seed: u64) -> Vec<P> {
+    let mut rng = Rng(seed);
+    let half = if pin { radius } else { 8.0 };
+    let phase = (rng.uniform(), rng.uniform());
+    let mut flat = Vec::new();
+    match kind {
+        "grid" | "random" => {
+            let n = (2.0 * half / 0.2) as usize + 1;
+            for i in 0..n {
+                for j in 0..n {
+                    flat.push(if kind == "grid" {
+                        [-half + (i as f64 + phase.0) * 0.2, -half + (j as f64 + phase.1) * 0.2]
+                    } else {
+                        [(rng.uniform() - 0.5) * 2.0 * half, (rng.uniform() - 0.5) * 2.0 * half]
+                    });
+                }
+            }
+        }
+        _ => {
+            for pass in 0..if kind == "crossed" { 2 } else { 1 } {
+                for i in 0..(2.0 * half / 0.1) as usize + 1 {
+                    for j in 0..(2.0 * half / 0.4) as usize + 1 {
+                        let p = [-half + (i as f64 + phase.0) * 0.1, -half + (j as f64 + phase.1) * 0.4 + rng.gauss(0.002)];
+                        flat.push(if pass == 0 { p } else { [p[1], p[0]] });
+                    }
+                }
+            }
+        }
+    }
+    flat.into_iter()
+        .filter(|p| {
+            let r = p[0].det_hypot(p[1]);
+            if pin { r <= radius } else { r >= radius }
+        })
+        .map(|p| add([3.0, 4.0, 1.0], [p[0], p[1], rng.gauss(0.003)]))
+        .collect()
+}
+
+#[test]
+fn the_error_told_of_a_circle_by_the_edge_holds_the_truth_however_the_face_was_scanned() {
+    for kind in ["grid", "random", "lines", "crossed"] {
+        for (radius, pin) in [(2.0, false), (5.0, false), (5.0, true)] {
+            for seed in [131, 137, 139] {
+                let side = if pin { "pin" } else { "hole" };
+                let points = layout(kind, radius, pin, seed);
+                let mut s = session(&format!("layout-{kind}-{radius}-{side}-{seed}"), &points);
+                let r = fit(&mut s, json!({"kind": "circle", "sampling": "edge", "side": side}));
+                let off = r["circle"]["radius"].as_f64().unwrap() - radius;
+                let told = r["radius_std_error_mm"].as_f64().unwrap();
+                println!("LAYOUT | {kind} | {side} {radius} seed {seed} | off {off:.5} | told {told:.5}");
+                // Within what is told, which stays under half a millimetre at this density.
+                assert!(off.abs() <= told && told < 0.5, "{kind} {side} {radius} {seed}: {off} against {told}: {r}");
+                let center = sub(vec(&r["circle"]["center"]), [3.0, 4.0, 1.0]);
+                let told = r["center_std_error_mm"].as_f64().unwrap();
+                assert!(center[0].det_hypot(center[1]) <= told, "{kind} {side} {radius} {seed}: center {center:?} against {told}: {r}");
+            }
+        }
+    }
+}
+
+/// A flat ring from `inner` to `outer`, 25 points per mm2.
+fn ring(inner: f64, outer: f64) -> Vec<P> {
+    face_around([3.0, 4.0, 1.0], inner).into_iter().filter(|p| (p[0] - 3.0).det_hypot(p[1] - 4.0) <= outer).collect()
+}
+
+#[test]
+fn a_flat_ring_fitted_as_a_wall_is_warned_about_and_marked_unstable() {
+    for (outer, radius) in [(7.0, 6.0), (6.0, 5.5)] {
+        let mut s = session(&format!("ring-{outer}"), &ring(5.0, outer));
+        for p in [
+            json!({"kind": "circle", "plane": "XY"}),
+            json!({"kind": "circle", "axis": {"direction": [0, 0, 1], "fixed": true}}),
+            json!({"kind": "circle"}),
+        ] {
+            let r = fit(&mut s, p);
+            assert!((r["circle"]["radius"].as_f64().unwrap() - radius).abs() < 0.2, "{r}");
+            assert!(warned(&r, "may be a flat face") && warned(&r, "Edge"), "{r}");
+            assert_eq!(r["unstable"], true, "{r}");
+        }
+    }
+}
+
+#[test]
+fn a_noisy_wall_and_a_small_one_are_not_taken_for_a_face() {
+    for (radius, sigma) in [(5.0, 0.05), (1.0, 0.03), (0.5, 0.02)] {
+        let points = cylinder([3.0, 4.0, 1.0], [0.0, 0.0, 1.0], radius, 360.0, 0.8, 800, sigma, &mut Rng(149));
+        let r = fit(&mut session(&format!("wall-{radius}"), &points), json!({"kind": "circle", "axis": {"direction": [0, 0, 1]}}));
+        assert!(!warned(&r, "may be a flat face"), "{r}");
+    }
+}
+
+#[test]
+fn normals_along_the_axis_say_a_narrow_ring_is_a_face() {
+    // 0.15 mm wide: an RMS of 0.043 mm, under what the spread alone tells.
+    let points = ring(5.0, 5.15);
+    let mut text = format!("ply\nformat ascii 1.0\nelement vertex {}\n", points.len());
+    for p in ["x", "y", "z", "nx", "ny", "nz"] {
+        text += &format!("property double {p}\n");
+    }
+    text += "end_header\n";
+    for [x, y, z] in &points {
+        text += &format!("{x:.9} {y:.9} {z:.9} 0 0 1\n");
+    }
+    let path = dir("ring-normals").join("scan.ply");
+    std::fs::write(&path, text).unwrap();
+    let mut s = Session::default();
+    s.execute("pointcloud.insert", &json!({"path": path, "units": "mm", "center": false, "name": "scan"})).unwrap();
+    let r = fit(&mut s, json!({"kind": "circle", "plane": "XY"}));
+    assert!(warned(&r, "normals run along the axis"), "{r}");
+    assert_eq!(r["unstable"], true, "{r}");
 }
 
 #[test]

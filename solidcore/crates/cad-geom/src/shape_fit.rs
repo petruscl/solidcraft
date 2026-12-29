@@ -776,6 +776,45 @@ pub fn boundary(flat: &[P], middle: [f64; 2], sectors: usize, inner: bool) -> Ve
     best.into_iter().flatten().map(|b| b.1).collect()
 }
 
+/// The mean gap between the edge of a face and the point nearest it in one of `sectors` about
+/// `middle`: one over (points per unit area times the sector's arc). The points are counted within
+/// `band` of the circle of `radius` on the face's side (outside it when `inner`), in the sectors
+/// that have any, so an edge seen in part is judged by the part seen.
+#[must_use]
+pub fn edge_gap(
+    flat: &[P],
+    middle: [f64; 2],
+    radius: f64,
+    sectors: usize,
+    band: f64,
+    inner: bool,
+) -> Option<f64> {
+    let (low, high) = if inner {
+        (radius, radius + band)
+    } else {
+        ((radius - band).max(0.0), radius)
+    };
+    let mut seen = vec![false; sectors];
+    let mut count = 0_usize;
+    for p in flat {
+        let r = apart_2d([p[0], p[1]], middle);
+        if r < low || r > high {
+            continue;
+        }
+        let turn = (det::atan2(p[1] - middle[1], p[0] - middle[0]) + PI) / TAU;
+        let at = ((turn * sectors as f64) as usize).min(sectors.saturating_sub(1));
+        if let Some(seen) = seen.get_mut(at) {
+            *seen = true;
+            count += 1;
+        }
+    }
+    let occupied = seen.iter().filter(|s| **s).count();
+    let area = occupied as f64 * PI / sectors as f64 * (high * high - low * low);
+    let arc = TAU * radius / sectors as f64;
+    let gap = area / (count as f64 * arc);
+    (count > 0 && gap.is_finite() && gap > 0.0).then_some(gap)
+}
+
 /// Whether points lie at the middle of `flat`, within twice `spacing`: a face with a hole there
 /// has none.
 #[must_use]

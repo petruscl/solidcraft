@@ -302,9 +302,18 @@ fn determined(what: &str, flat: &[P], radius: f64, rms: f64, arc: f64, floor: f6
     Ok(())
 }
 
-/// The circle that bounds the face `flat`: the indices of its boundary points, the shape and the
-/// boundary points used.
-fn fit_edge(flat: &[P], spacing: f64, drop: Outliers, inner: bool, floor: f64) -> Result<(Vec<usize>, Shape, Vec<bool>)> {
+/// The circle that bounds a face.
+struct Edge {
+    /// The indices of the boundary points.
+    points: Vec<usize>,
+    shape: Shape,
+    used: Vec<bool>,
+    /// How far the face's points stop from its edge on average, by how dense they are there.
+    gap: Option<f64>,
+}
+
+/// The circle that bounds the face `flat`.
+fn fit_edge(flat: &[P], spacing: f64, drop: Outliers, inner: bool, floor: f64) -> Result<Edge> {
     if flat.len() < 4 * FEWEST_CIRCLE {
         return too_few("circle from a boundary", 4 * FEWEST_CIRCLE, flat.len());
     }
@@ -312,25 +321,29 @@ fn fit_edge(flat: &[P], spacing: f64, drop: Outliers, inner: bool, floor: f64) -
     let mut middle = [start[0], start[1]];
     let mut radius = math::reach_2d(flat, middle) * if inner { 0.5 } else { 1.0 };
     let mut found = None;
+    // Sectors about three points wide at the boundary: narrower ones miss it.
+    let sectors_at = |radius: f64| ((std::f64::consts::TAU * radius / (3.0 * spacing)) as usize).clamp(16, 360);
     for _ in 0..30 {
         if stopped() {
             break;
         }
-        // Sectors about three points wide at the boundary: narrower ones miss it.
-        let sectors = ((std::f64::consts::TAU * radius / (3.0 * spacing)) as usize).clamp(16, 360);
+        let sectors = sectors_at(radius);
         let edge = math::boundary(flat, middle, sectors, inner);
         let points: Vec<P> = edge.iter().filter_map(|&i| flat.get(i).copied()).collect();
         let (shape, used) = fit_circle_2d(&points, drop, floor)?;
         let Shape::Circle { c, r } = shape else { break };
         let settled = math::apart_2d(c, middle) < 1e-4 * spacing && (r - radius).abs() < 1e-4 * spacing;
         (middle, radius) = (c, r);
-        found = Some((edge, shape, used));
+        found = Some((edge, shape, used, sectors));
         if settled {
             break;
         }
     }
     match found {
-        Some(found) => Ok(found),
+        Some((points, shape, used, sectors)) => {
+            let gap = math::edge_gap(flat, middle, radius, sectors, 5.0 * spacing, inner);
+            Ok(Edge { points, shape, used, gap })
+        }
         None => refuse("no boundary was found: select the face all around the hole, or the end of the pin"),
     }
 }
@@ -486,25 +499,52 @@ fn direction_warning(out: &mut PointCloudFitFeatureResult, what: &str, fitted: b
     }
 }
 
-/// A radius below this many point spacings is known to a whole spacing by its edge, not half.
-const SMALL_EDGE_RADIUS: f64 = 5.0;
+/// The points of a face stop short of its edge, always to the same side, by one gap on average
+/// ([`math::edge_gap`]) and by up to about twice that when they lie at random: twice is told.
+const EDGE_GAPS: f64 = 2.0;
 
-/// A scanned face stops short of its edge or overshoots it by up to half its point spacing, always
-/// to the same side, and by a whole spacing around a hole or pin that is small against it: said,
-/// and added to the standard errors.
-fn edge_warning(out: &mut PointCloudFitFeatureResult, pin: bool, radius: f64) {
-    let spacing = out.point_spacing_mm;
-    let small = radius < SMALL_EDGE_RADIUS * spacing;
-    let bias = if small { spacing } else { 0.5 * spacing };
+/// A circle taken from the edge of a face errs to one side by how dense the face's points are
+/// there: said, and added to the standard errors.
+fn edge_warning(out: &mut PointCloudFitFeatureResult, pin: bool, gap: Option<f64>) {
+    let bias = EDGE_GAPS * gap.unwrap_or(out.point_spacing_mm);
     out.radius_std_error_mm = out.radius_std_error_mm.map(|e| e + bias);
     out.center_std_error_mm = out.center_std_error_mm.map(|e| e + bias);
     let sense = if pin { "a pin reads smaller" } else { "a hole reads larger" };
-    let known = if small {
-        format!("the radius is under 5 point spacings, so it is only known to about one point spacing ({bias:.3} mm)")
+    out.warnings.push(format!(
+        "the circle is taken from the edge of the face, so by how dense the points are there it is only known to about {bias:.3} mm, and {sense} than it is"
+    ));
+}
+
+/// Points of a wall lie on its circle, with normals across the axis. An RMS above this share of
+/// the radius, and above the noise of a scanner, or normals along the axis, say they are a face.
+const WALL_RMS_SHARE: f64 = 0.02;
+const WALL_NOISE_MM: f64 = 0.05;
+const ALONG_AXIS: f64 = 0.8;
+
+/// Warns when the points fitted as a wall look like a flat face seen along the axis, whose
+/// "circle" runs through the middle of the face and is not its hole or pin.
+fn wall_warning(out: &mut PointCloudFitFeatureResult, found: &Found, given: &Given, axis: P, radius: f64) {
+    let (mut along, mut n) = (0.0, 0usize);
+    for (used, &i) in found.used.iter().zip(&found.fitted) {
+        let Some(normal) = given.normals.get(i) else { continue };
+        if *used && norm(*normal) >= 0.5 {
+            along += dot(*normal, axis).abs();
+            n += 1;
+        }
+    }
+    let flat = n > 0 && along / n as f64 > ALONG_AXIS;
+    let thick = out.rms_mm > (WALL_RMS_SHARE * radius).max(WALL_NOISE_MM);
+    let why = if flat {
+        "their normals run along the axis".to_string()
+    } else if thick {
+        format!("they lie {:.3} mm (RMS) off a circle of radius {radius:.3} mm", out.rms_mm)
     } else {
-        format!("it is only known to about half the point spacing ({bias:.3} mm)")
+        return;
     };
-    out.warnings.push(format!("the circle is taken from the edge of the face: {known}, and {sense} than it is"));
+    out.warnings.push(format!(
+        "the points may be a flat face, not the wall of a hole or pin ({why}): set `sampling` (Sampling) to Edge to fit the edge of the face"
+    ));
+    out.unstable = true;
 }
 
 /// hole or pin, as asked or as the normals of the used points tell.
@@ -613,6 +653,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
     };
     progress(1)?;
 
+    let mut edge_gap = None;
     let all: Vec<usize> = (0..q.len()).collect();
     let found = match kind {
         CloudFitKind::Plane => {
@@ -689,14 +730,18 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
                 let on_face: Vec<P> = face.iter().filter_map(|&i| flat.get(i).copied()).collect();
                 let spacing = spacing.max(floor);
                 let fit = fit_edge(&on_face, spacing, drop, inner, floor);
-                if asked.is_none() && math::filled(&on_face, spacing) && !matches!(&fit, Ok((_, Shape::Circle { r, .. }, _)) if *r >= 3.0 * spacing) {
+                if asked.is_none()
+                    && math::filled(&on_face, spacing)
+                    && !matches!(&fit, Ok(Edge { shape: Shape::Circle { r, .. }, .. }) if *r >= 3.0 * spacing)
+                {
                     return refuse(
                         "the points fill their middle, as the end of a pin does, so no hole's edge is found: set `side` (Side) to Hole or Pin, or select the face evenly all around the hole",
                     );
                 }
-                let (edge, shape, used) = fit?;
-                out.boundary_points = Some(edge.len());
-                (edge.iter().filter_map(|&i| face.get(i).copied()).collect(), shape, used)
+                let edge = fit?;
+                edge_gap = edge.gap;
+                out.boundary_points = Some(edge.points.len());
+                (edge.points.iter().filter_map(|&i| face.get(i).copied()).collect(), edge.shape, edge.used)
             } else {
                 let (shape, used) = fit_circle_2d(&flat, drop, floor)?;
                 (all, shape, used)
@@ -785,7 +830,12 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
             let fitted = out.circle.as_ref().is_some_and(|c| c.plane_source == "fitted" || c.plane_source == "cylinder");
             direction_warning(&mut out, "normal", fitted, tilt);
             if out.boundary_points.is_some() {
-                edge_warning(&mut out, params.side == Some(CloudFitSide::Pin), r);
+                edge_warning(&mut out, params.side == Some(CloudFitSide::Pin), edge_gap);
+            } else {
+                wall_warning(&mut out, &found, &given, normal, r);
+            }
+            if params.plane.is_some() && params.axis.is_some() {
+                out.warnings.push("`axis` was not used: the circle lies in the `plane` given".into());
             }
         }
         Shape::Cylinder { c, a, r } => {
