@@ -827,7 +827,7 @@ pub fn points_closest(points: &[Vec3], b: &Body, faces: &[usize]) -> Result<Vec<
     }
     let Some(form) = exact_body(b)? else { return Ok(vec![None; points.len()]) };
     let found = on_copies(&form.0, &form.1, points, |ops, order, at| ops.closest_to_points(order, faces, at).map_err(|e| failed(&e)))?;
-    Ok(points.iter().zip(found).map(|(&p, c)| c.map(|c| BodyDistance { distance: c.distance, from: p, to: Vec3::from(c.to), exact: true })).collect())
+    Ok(points.iter().zip(found).map(|(&p, c)| c.map(|c| BodyDistance { distance: c.distance, from: p, to: Vec3::from(c.to), exact: true, unproved: 0.0 })).collect())
 }
 
 /// Where each of `points` is from the body `b`, in order: inside, outside, or on a face with that
