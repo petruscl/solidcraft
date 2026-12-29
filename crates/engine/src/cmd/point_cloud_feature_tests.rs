@@ -831,8 +831,7 @@ fn the_error_of_an_edge_circle_holds_on_a_narrow_face_and_on_one_scanned_unevenl
     }
     // One half of the face with a quarter of the points of the other.
     let mut rng = Rng(167);
-    let uneven: Vec<P> =
-        layout("random", 5.0, false, 173).into_iter().filter(|p| p[0] < 3.0 || rng.uniform() < 0.25).collect();
+    let uneven: Vec<P> = layout("random", 5.0, false, 173).into_iter().filter(|p| p[0] < 3.0 || rng.uniform() < 0.25).collect();
     let r = fit(&mut session("uneven", &uneven), json!({"kind": "circle", "sampling": "edge", "side": "hole"}));
     let off = r["circle"]["radius"].as_f64().unwrap() - 5.0;
     let told = r["radius_std_error_mm"].as_f64().unwrap();
