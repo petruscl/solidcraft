@@ -847,6 +847,7 @@ fn ring(inner: f64, outer: f64) -> Vec<P> {
 
 #[test]
 fn a_flat_ring_fitted_as_a_wall_is_warned_about_and_marked_unstable() {
+    let mut refusals = 0;
     for (outer, radius) in [(7.0, 6.0), (6.0, 5.5)] {
         let mut s = session(&format!("ring-{outer}"), &ring(5.0, outer));
         let marked = |r: &Value| {
@@ -860,9 +861,14 @@ fn a_flat_ring_fitted_as_a_wall_is_warned_about_and_marked_unstable() {
         // With no plane or axis the face may be seen edge-on: refused, never a radius unwarned.
         match s.execute("pointcloud.fit_feature", &json!({"kind": "circle", "box": ALL})) {
             Ok(r) => marked(&r),
-            Err(e) => assert!(e.to_string().contains("too straight"), "{e}"),
+            Err(e) => {
+                let e = e.to_string();
+                assert!(e.contains("too straight") && e.contains("flat face") && e.contains("Edge"), "{e}");
+                refusals += 1;
+            }
         }
     }
+    assert!(refusals > 0, "no face was seen edge-on: the message is not proved");
 }
 
 /// `n` points at random on a flat ring from `inner` to `outer`, with 0.005 mm of noise.

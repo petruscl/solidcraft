@@ -281,12 +281,12 @@ fn fit_circle_2d(flat: &[P], drop: Outliers, floor: f64) -> Result<(Shape, Vec<b
 }
 
 /// Refuses a circle or cylinder (seen along its axis) that the points do not determine.
-fn determined(what: &str, flat: &[P], radius: f64, rms: f64, arc: f64, floor: f64, edge_scatter: f64) -> Result<()> {
+fn determined((what, hint): (&str, &str), flat: &[P], radius: f64, rms: f64, arc: f64, floor: f64, edge_scatter: f64) -> Result<()> {
     let middle = math::centroid(flat);
     let reach = flat.iter().map(|p| norm(sub(*p, middle))).fold(0.0, f64::max);
     let line = math::principal(flat, middle).0[1].sqrt();
     if line <= 1.5 * rms + floor || !(radius > 0.0) || radius > 100.0 * reach {
-        return refuse(format!("the points are too straight to give the radius of a {what}: select a longer arc"));
+        return refuse(format!("the points are too straight to give the radius of a {what}: select a longer arc{hint}"));
     }
     if rms > 0.1 * radius + edge_scatter {
         return refuse(format!(
@@ -835,7 +835,13 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
             // Points taken from the edge of a face stand up to a spacing apart across it: that much
             // scatter is the sampling's, not a shape that is no circle.
             let edge_scatter = out.boundary_points.map_or(0.0, |_| out.point_spacing_mm / 12f64.sqrt());
-            determined("circle", &inside, r, out.rms_mm, arc, floor, edge_scatter)?;
+            // With neither plane nor axis, a flat face may have been seen edge-on.
+            let hint = if out.boundary_points.is_none() && params.plane.is_none() && params.axis.is_none() {
+                ". They may also be a flat face: set `sampling` (Sampling) to Edge to fit the edge of the face"
+            } else {
+                ""
+            };
+            determined(("circle", hint), &inside, r, out.rms_mm, arc, floor, edge_scatter)?;
             stability(&mut out, &found, r, arc);
             let normal = out.circle.as_ref().map_or([0.0, 0.0, 1.0], |c| c.normal);
             let center = out.circle.as_ref().map_or(middle, |c| c.center);
@@ -865,7 +871,7 @@ pub(super) fn fit_feature(s: &mut Session, raw: &Value) -> Result<Value> {
                     return refuse("the points are flat: fit a plane (or a circle for a rim), or select more of the curved wall");
                 }
             }
-            determined("cylinder", &math::flatten(&inside, a), r, out.rms_mm, arc, floor, 0.0)?;
+            determined(("cylinder", ""), &math::flatten(&inside, a), r, out.rms_mm, arc, floor, 0.0)?;
             if arc < 10.0 {
                 return refuse("the points cover almost no arc of the cylinder: select more of the wall");
             }
